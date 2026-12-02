@@ -20,11 +20,12 @@ import java.util.Arrays;
 /**
  * Sets the TV to a refresh rate the picture divides into evenly (25 pictures a second on 50 Hz): on 60 Hz
  * some pictures stay longer than others and movement judders. IPTV streams rarely say their rate, so it is
- * measured from the pictures themselves. The resolution is never changed.
+ * measured from the pictures themselves. The resolution is never changed. Off unless turned on: every
+ * switch blacks the TV out for a moment, and Sakina and the Fire TV menus always go back to 60 Hz.
  */
 @OptIn(markerClass = UnstableApi.class)
 final class RefreshRate implements VideoFrameMetadataListener {
-    private static final String ON = "match_rate", LAST = "match_rate_last";
+    private static final String ON = "smooth_motion", LAST = "match_rate_last";
     private static final int WINDOW = 30;
 
     private final Activity a;
@@ -39,7 +40,7 @@ final class RefreshRate implements VideoFrameMetadataListener {
     }
 
     static boolean on(Context c) {
-        return Prefs.app(c).getBoolean(ON, true);
+        return Prefs.app(c).getBoolean(ON, false);
     }
 
     static void set(Activity a, boolean on) {

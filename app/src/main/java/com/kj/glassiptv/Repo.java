@@ -321,7 +321,7 @@ final class Repo {
         }
     }
 
-    /** "copaiptv.com: " in the combined view, where messages need to say which provider they mean. */
+    /** "provider: " in the combined view, where messages need to say which provider they mean. */
     private String tag(Part p) {
         return combined ? Providers.name(app, p.id) + ": " : "";
     }
