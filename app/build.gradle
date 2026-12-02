@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.kj.glassiptv'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.kj.glassiptv'
+        // Fire TV Stick 4K (Fire OS 6) is Android 7.1 = API 25.
+        minSdk 25
+        targetSdk 34
+        versionCode 1001
+        versionName '1.0 (Behemoth 1.5, Sakina 5.2)'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Sideloaded over ADB only: debug key lets later builds install over this one.
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+        // Required by the FFmpeg decoder package on Android 7.1.
+        coreLibraryDesugaringEnabled true
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation project(':sakina')
+    // 1.3.1 because that is the newest media3 with a published FFmpeg decoder for compileSdk 34.
+    implementation 'androidx.media3:media3-exoplayer:1.3.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.3.1'
+    implementation 'androidx.media3:media3-ui:1.3.1'
+    // Software audio decoders (MP2, AC3, E-AC3, DTS...) for channels and movies the Fire TV can't decode itself.
+    implementation 'org.jellyfin.media3:media3-ffmpeg-decoder:1.3.1+2'
+    implementation 'androidx.recyclerview:recyclerview:1.3.2'
+    implementation 'com.github.bumptech.glide:glide:4.16.0'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.4'
+}

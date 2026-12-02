@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Behemoth</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Behemoth">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
+<style>
+:root{--bg:#0B0F17;--surface:#121826;--surface2:#1E2738;--accent:#3D8BFF;--dim:#2E3D5C;--light:#8FB8FF;--sub:#9AA4B2;--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.35 -apple-system,system-ui,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;overscroll-behavior:none}
+button,input{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer;text-align:start;padding:0;touch-action:manipulation}
+button:focus-visible,input:focus-visible{outline:2px solid var(--light);outline-offset:-2px}
+#v{position:fixed;inset:0;width:100%;height:100%;background:#000;object-fit:contain}
+.glass{background:color-mix(in srgb,var(--bg) 62%,transparent);-webkit-backdrop-filter:blur(14px) saturate(1.3);backdrop-filter:blur(14px) saturate(1.3)}
+#ui{position:fixed;inset:0;display:flex;flex-direction:column;transition:opacity .25s}
+#ui.off{opacity:0;pointer-events:none}
+#ui.watch #top,#ui.watch main{display:none}
+#ui.watch #ctl{margin-top:auto}
+#top{display:flex;align-items:center;gap:4px;padding:calc(10px + var(--st)) 16px 10px;flex:none}
+#top b{font-size:19px;margin-inline-end:14px}
+.tab{padding:9px 14px;border-radius:12px;min-height:42px;white-space:nowrap}
+.tab.on{background:var(--accent)}
+#q{flex:1;min-width:90px;max-width:340px;margin-inline-start:auto;background:#ffffff1f;border:1px solid #ffffff2b;border-radius:12px;padding:9px 14px;-webkit-user-select:text;user-select:text;-webkit-appearance:none}
+#q::placeholder{color:#ffffffa8}
+main{flex:1;min-height:0;position:relative;display:flex}
+#live{display:flex;width:100%;min-height:0}
+.col{overflow-y:auto;-webkit-overflow-scrolling:touch;min-height:0;padding:8px;overscroll-behavior:contain}
+#groups{width:215px;flex:none}
+#chans{width:400px;flex:none;border-inline-start:1px solid #ffffff14}
+.row{display:flex;align-items:center;gap:10px;width:100%;border-radius:12px;padding:9px 12px;min-height:46px;text-shadow:0 1px 4px #000c}
+.row.on{background:var(--dim)}
+.row:active{background:var(--accent)}
+.grow{flex:1;min-width:0}
+.ell{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.s{font-size:13px;color:#d3dae4}
+.num{width:46px;flex:none;font-size:13px;color:#d3dae4;font-variant-numeric:tabular-nums}
+.logo{width:58px;height:36px;object-fit:contain;flex:none}
+.bar{height:3px;border-radius:2px;background:#ffffff38;margin-top:5px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--light)}
+.ib{width:46px;height:46px;flex:none;border-radius:50%;display:grid;place-items:center;font-size:20px}
+.ib:active,.btn:active{background:var(--accent)}
+#side{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;padding:16px;pointer-events:none}
+#card{border-radius:18px;padding:16px;pointer-events:auto;max-height:60%;overflow-y:auto;border:1px solid #ffffff22}
+#card h2{margin:0 0 4px;font-size:20px;text-wrap:balance}
+#card p{margin:8px 0 0;color:#e2e7ee;font-size:14px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.btn{background:#ffffff22;border-radius:12px;padding:10px 16px;min-height:44px;display:inline-flex;align-items:center;text-decoration:none;color:#fff}
+.btn.pri{background:var(--accent)}
+#ctl{display:flex;align-items:center;gap:6px;padding:8px 16px calc(10px + var(--sb));flex:none}
+#ctl .grow{padding:0 8px}
+#seek{width:100%;accent-color:var(--accent);height:26px;margin:0}
+.page{position:absolute;inset:0;background:var(--bg);display:flex;min-height:0}
+.page>.cats{width:240px;flex:none;background:var(--surface)}
+.grid{flex:1;display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:14px;align-content:start;padding:14px}
+.p{display:block;width:100%}
+.p .im{aspect-ratio:2/3;border-radius:12px;background:var(--surface2) center/cover no-repeat;position:relative;overflow:hidden;display:grid;place-items:center;text-align:center;font-size:14px;padding:8px;color:#d3dae4}
+.p .im img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.p .ell{margin-top:6px;font-size:14px}
+#gwrap{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}
+.gh,.gr{display:flex;width:max-content;position:relative}
+.gh{position:sticky;top:0;z-index:3;height:36px}
+.gc{position:sticky;left:0;z-index:2;width:260px;flex:none;display:flex;align-items:center;gap:8px;padding:0 10px;background:var(--surface)}
+.gt{position:relative;width:2400px;flex:none}
+.gr{height:62px}
+.gr .gc,.gr .gt{border-top:1px solid #ffffff14}
+.pr{position:absolute;top:3px;bottom:3px;border-radius:8px;background:color-mix(in srgb,var(--surface2) 70%,transparent);padding:7px 10px;overflow:hidden;font-size:14px}
+.pr.air{background:var(--dim)}
+.pr:active{background:var(--accent)}
+.tm{position:absolute;top:8px;font-size:13px;color:#d3dae4;padding-inline-start:6px;border-inline-start:1px solid #ffffff44}
+#now{position:absolute;top:0;bottom:0;width:2px;background:#ff4d4d;z-index:1;pointer-events:none}
+#dlg{position:fixed;inset:0;background:#000b;display:grid;place-items:center;padding:calc(16px + var(--st)) 16px calc(16px + var(--sb));z-index:20}
+#box{background:var(--surface);border:1px solid #ffffff22;border-radius:20px;width:min(760px,100%);max-height:100%;overflow-y:auto;padding:20px}
+#box h1{margin:0 0 6px;font-size:24px;text-wrap:balance}
+#box .hd{display:flex;gap:16px}
+#box .hd img{width:130px;border-radius:12px;align-self:start;object-fit:cover}
+#msg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:min(520px,88%);padding:20px 24px;border-radius:18px;text-align:center;z-index:10;border:1px solid #ffffff22;white-space:pre-line}
+#pair{position:fixed;inset:0;background:var(--bg);display:grid;place-items:center;padding:24px;z-index:30;text-align:center}
+#pair form{width:min(380px,100%)}
+#pin{width:100%;text-align:center;font-size:32px;letter-spacing:.3em;background:var(--surface2);border:1px solid #ffffff2b;border-radius:14px;padding:12px;margin:14px 0;-webkit-user-select:text;user-select:text}
+.err{color:#ffb3b3;min-height:1.4em}
+.empty{padding:28px;color:#d3dae4;text-align:center}
+@media(max-width:900px){#groups{width:150px}#chans{width:auto;flex:1}#side{display:none}.page>.cats{width:160px}#top b{display:none}#top{overflow-x:auto}.gc{width:130px}.gc .num,.gc .logo{display:none}}
+@media(max-width:560px){#groups{width:112px;font-size:14px}.logo{display:none}.page>.cats{width:118px;font-size:14px}.grid{grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:10px;padding:10px}#box .hd{flex-direction:column}.tab{padding:9px 10px}}
+</style>
+</head>
+<body>
+<video id="v" playsinline webkit-playsinline x-webkit-airplay="allow"></video>
+<div id="ui">
+  <div id="top" class="glass">
+    <b>Behemoth</b>
+    <button class="tab" data-t="live">Live</button>
+    <button class="tab" data-t="guide">Guide</button>
+    <button class="tab" data-t="movies">Movies</button>
+    <button class="tab" data-t="series">Series</button>
+    <input id="q" type="search" placeholder="Search" aria-label="Search" autocomplete="off" autocorrect="off" spellcheck="false">
+  </div>
+  <main>
+    <div id="live"><div id="groups" class="col glass"></div><div id="chans" class="col glass"></div><div id="side"><div id="card" class="glass" hidden></div></div></div>
+    <div id="guide" hidden style="position:absolute;inset:0" class="glass"><div id="gwrap"></div></div>
+    <div id="lib" class="page" hidden><div class="cats col"></div><div class="col" style="flex:1;padding:0"><div class="grid"></div></div></div>
+  </main>
+  <div id="ctl" class="glass" hidden>
+    <button class="ib" id="bplay" aria-label="Play or pause">❚❚</button>
+    <button class="ib" data-sk="-600" aria-label="Back 10 minutes" hidden>⏪</button>
+    <button class="ib" data-sk="-60" aria-label="Back 1 minute" hidden>−1</button>
+    <button class="ib" data-sk="60" aria-label="Forward 1 minute" hidden>+1</button>
+    <button class="ib" data-sk="600" aria-label="Forward 10 minutes" hidden>⏩</button>
+    <div class="grow"><span class="ell" id="t1"></span><span class="ell s" id="t2"></span><input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position" hidden></div>
+    <button class="ib" id="bair" aria-label="AirPlay" hidden>⎋</button>
+    <button class="ib" id="bpip" aria-label="Picture in picture" hidden>⧉</button>
+    <button class="ib" id="bmute" aria-label="Sound on or off">🔊</button>
+    <button class="ib" id="bfull" aria-label="Full screen">⛶</button>
+    <button class="ib" id="bstop" aria-label="Stop">✕</button>
+  </div>
+</div>
+<div id="msg" class="glass" hidden></div>
+<div id="dlg" hidden><div id="box"></div></div>
+<div id="pair" hidden><form><h1 style="margin:0">Behemoth</h1><p>On the TV, open ☰ → <b>iPad &amp; phone</b>, then type the PIN it shows.</p><input id="pin" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" aria-label="PIN"><p class="err" id="perr"></p><button class="btn pri" style="justify-content:center;width:100%">Pair this device</button></form></div>
+<script>
+"use strict";
+const $=s=>document.querySelector(s),v=$("#v");
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,x){try{localStorage.setItem(k,x)}catch(e){}}};
+const hm=t=>new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
+const dur=s=>{s=Math.max(0,s|0);const h=s/3600|0,m=(s%3600)/60|0;return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(s%60).padStart(2,"0")};
+function dayName(t){const a=new Date,b=new Date(t);a.setHours(0,0,0,0);b.setHours(0,0,0,0);const d=Math.round((b-a)/864e5);return d==0?"Today":d==1?"Tomorrow":d==-1?"Yesterday":b.toLocaleDateString([],{weekday:"short",day:"numeric",month:"short"})}
+
+// ---- pairing: the token is kept in the address after #, so the Home Screen icon carries it along
+function useToken(t){document.cookie="bh="+t+"; path=/; max-age=31536000; SameSite=Strict";store.set("bh",t);if(location.hash!=="#"+t)history.replaceState(null,"","/#"+t)}
+{const h=location.hash.slice(1),t=/^[\w-]{20,}$/.test(h)?h:store.get("bh");if(t)useToken(t)}
+async function api(path,params,post){
+  const body=new URLSearchParams(params||{});
+  const r=await fetch(post?path:path+(params?"?"+body:""),post?{method:"POST",body}:{});
+  if(r.status==401){$("#pair").hidden=false;throw new Error("Not paired")}
+  const j=await r.json();
+  if(!r.ok)throw new Error(j.error||"The TV didn't answer");
+  if(j.error){const e=new Error(j.error);e.busy=j.busy;throw e}
+  return j;
+}
+$("#pair form").onsubmit=async e=>{e.preventDefault();$("#perr").textContent="";
+  try{const j=await api("/pair",{pin:$("#pin").value.trim()},true);useToken(j.token);$("#pair").hidden=true;boot()}
+  catch(x){$("#perr").textContent=x.message}};
+
+// ---- messages
+let msgT;
+function say(t,ms,btn,fn){clearTimeout(msgT);const m=$("#msg");m.textContent="";if(!t){m.hidden=true;return}m.append(el("div","",t));
+  if(btn){const d=el("div","btns");d.style.justifyContent="center";const b=el("button","btn pri",btn);b.onclick=()=>{say();fn()};const c=el("button","btn","Cancel");c.onclick=()=>say();d.append(b,c);m.append(d)}
+  m.hidden=false;if(ms)msgT=setTimeout(()=>m.hidden=true,ms)}
+const fail=e=>{if(e.message!="Not paired")say(e.message==="Failed to fetch"||e.message==="Load failed"?"Can't reach the TV. Is it on, and on the same Wi-Fi?":e.message,6000)};
+
+// ---- paged lists
+function pager(scroller,load,draw){let o=0,total=1,busy=false,dead=false;
+  async function more(){if(busy||dead||o>=total)return;busy=true;
+    try{const j=await load(o);if(dead)return;total=j.total;o+=j.list.length;if(!j.list.length)total=o;draw(j.list,o===j.list.length,total)}catch(e){if(!dead)fail(e);total=o}
+    busy=false;if(!dead&&o<total&&scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<500)more()}
+  const on=()=>{if(scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<900)more()};
+  scroller.addEventListener("scroll",on,{passive:true});more();
+  return()=>{dead=true;scroller.removeEventListener("scroll",on)}}
+function img(u,cls){const i=el("img",cls);i.loading="lazy";i.decoding="async";i.alt="";i.onerror=()=>{i.style.visibility="hidden"};if(/^https?:/.test(u))i.src=u;else i.style.visibility="hidden";return i}
+
+// ---- state
+let home={groups:[]},tab="live",group=store.get("g")||"All channels",cur=null,kill={};
+function swap(k,f){if(kill[k])kill[k]();kill[k]=f}
+
+async function boot(){
+  try{home=await api("/api/home")}catch(e){fail(e);if(e.message!="Not paired")setTimeout(boot,5000);return}
+  for(const k in home.skin)document.documentElement.style.setProperty("--"+k,home.skin[k]);
+  for(const t of ["movies","series"])document.querySelector(`[data-t=${t}]`).hidden=!home.vod;
+  if(!home.groups.some(g=>g[0]==group))group="All channels";
+  drawGroups();show("live");
+  if(!home.groups.some(g=>g[0]=="All channels"&&g[1]>0)){say("The TV is still loading the channel list…",4000);setTimeout(boot,4000)}
+}
+function drawGroups(){const g=$("#groups");g.textContent="";
+  for(const[n,c]of home.groups){const b=el("button","row"+(n==group?" on":""));b.append(el("span","grow ell",n),el("span","s",c));
+    b.onclick=()=>{group=n;store.set("g",n);$("#q").value="";for(const x of g.children)x.classList.toggle("on",x===b);drawChans();if(tab=="guide")drawGuide()};g.append(b)}}
+function drawChans(){const box=$("#chans");box.textContent="";box.scrollTop=0;const q=$("#q").value.trim();
+  swap("ch",pager(box,o=>api("/api/channels",q?{q,o}:{g:group,o}),(l,first,total)=>{
+    if(!total)box.append(el("div","empty",q?"No channel matches.":group.startsWith("★")?"No favorites yet. Tap a channel, then ☆.":"Nothing here."));
+    for(const c of l)box.append(chanRow(c))}))}
+function chanRow(c){const b=el("button","row"+(cur&&cur.id==c.id?" on":""));b.dataset.id=c.id;
+  b.append(el("span","num",c.no),img(c.logo,"logo"));const d=el("span","grow");d.append(el("span","ell",c.name+(c.days?"   ↺":"")+(c.fav?"  ★":"")));
+  if(c.now){d.append(el("span","ell s",c.now.t));const bar=el("div","bar"),i=el("i");i.style.width=Math.min(100,(Date.now()-c.now.s)/(c.now.e-c.now.s)*100)+"%";bar.append(i);d.append(bar)}
+  b.append(d);b.onclick=()=>{if(cur&&cur.type=="live"&&cur.id==c.id){hideUi();return}playLive(c)};return b}
+function card(c){const k=$("#card");k.textContent="";k.hidden=!c;if(!c)return;
+  k.append(el("h2","",c.now?c.now.t:c.name),el("span","s",(c.now?hm(c.now.s)+" – "+hm(c.now.e)+"  ·  ":"")+c.name+(c.prov?"  ·  "+c.prov:"")));
+  const p=el("p");k.append(p);if(c.next)k.append(el("p","s","Next  "+hm(c.next.s)+"  "+c.next.t));
+  const bs=el("div","btns"),f=el("button","btn",c.fav?"★ Favorite":"☆ Favorite"),s=el("button","btn",c.days?"Schedule & replay":"Schedule");
+  f.onclick=async()=>{try{c.fav=(await api("/api/fav",{id:c.id},true)).fav;card(c);home=await api("/api/home");drawGroups();if(group.startsWith("★"))drawChans()}catch(e){fail(e)}};
+  s.onclick=()=>schedule(c);bs.append(f,s);k.append(bs);
+  if(c.now)api("/api/epg",{id:c.id}).then(j=>{const n=j.list.find(x=>x.s<=Date.now()&&x.e>Date.now());if(n)p.textContent=n.d}).catch(()=>{})}
+
+// ---- tabs
+function show(t){tab=t;for(const b of document.querySelectorAll(".tab"))b.classList.toggle("on",b.dataset.t==t);
+  $("#live").hidden=t!="live";$("#guide").hidden=t!="guide";$("#lib").hidden=t!="movies"&&t!="series";
+  $("#q").placeholder=t=="movies"?"Search movies":t=="series"?"Search series":"Search channels";
+  if(t=="live")drawChans();if(t=="guide")drawGuide();if(t=="movies"||t=="series")drawLib()}
+for(const b of document.querySelectorAll(".tab"))b.onclick=()=>{$("#q").value="";show(b.dataset.t)};
+let qT;$("#q").oninput=()=>{clearTimeout(qT);qT=setTimeout(()=>tab=="live"?drawChans():tab=="guide"?drawGuide():drawItems(),350)};
+
+// ---- guide
+function drawGuide(){const w=$("#gwrap");w.textContent="";const t0=Math.floor(Date.now()/18e5)*18e5-36e5,H=2400/10,t1=t0+36e6,q=$("#q").value.trim();
+  const x=t=>(t-t0)/36e5*H;const h=el("div","gh"),hc=el("div","gc s"),ht=el("div","gt");hc.style.zIndex=4;hc.textContent=q?"Search":group;ht.style.background="var(--surface)";
+  for(let t=t0;t<t1;t+=18e5){const m=el("span","tm",hm(t));m.style.left=x(t)+"px";ht.append(m)}h.append(hc,ht);w.append(h);
+  swap("gd",pager(w,o=>api("/api/channels",{...(q?{q}:{g:group}),o,n:40,from:t0,to:t1}),l=>{for(const c of l){
+    const r=el("div","gr"),gc=el("button","gc"),gt=el("div","gt");gc.append(el("span","num",c.no),...(c.logo?[img(c.logo,"logo")]:[]),el("span","grow ell",c.name));gc.onclick=()=>playLive(c);
+    for(const p of c.epg||[]){const a=Math.max(p.s,t0),e=Math.min(p.e,t1),now=Date.now();const b=el("button","pr"+(p.s<=now&&p.e>now?" air":""));b.style.left=x(a)+"px";b.style.width=Math.max(4,x(e)-x(a)-4)+"px";
+      const can=p.e<=now&&c.days;b.append(el("span","ell",(can?"↺ ":"")+p.t),el("span","ell s",hm(p.s)+" – "+hm(p.e)));b.onclick=()=>can?replay(c,p):p.s<=now?playLive(c):schedule(c);gt.append(b)}
+    const n=el("i");n.style.cssText="position:absolute;top:0;bottom:0;width:2px;background:#ff4d4d;pointer-events:none;left:"+x(Date.now())+"px";gt.append(n);
+    r.append(gc,gt);w.append(r)}}));w.scrollLeft=x(Date.now())-150}
+async function schedule(c){try{const j=await api("/api/epg",{id:c.id}),b=$("#box");b.textContent="";b.append(el("h1","",c.name));let day="",on=null;
+  if(!j.list.length)b.append(el("p","s","The provider sends no guide for this channel."));
+  for(const p of j.list){const d=dayName(p.s),now=Date.now();if(d!=day){day=d;b.append(el("h3","",d))}
+    const r=el("button","row"),can=p.e<=now&&c.days&&p.s>now-c.days*864e5;r.append(el("span","num",hm(p.s)));const g=el("span","grow");g.append(el("span","",(can?"↺ ":"")+p.t));if(p.d)g.append(el("span","ell s",p.d));r.append(g);
+    if(p.s<=now&&p.e>now){r.classList.add("on");on=r}else if(!can)r.style.opacity=.7;
+    r.onclick=()=>{if(can){closeDlg();replay(c,p)}else if(p.s<=now&&p.e>now){closeDlg();playLive(c)}};b.append(r)}
+  closeBtn(b);$("#dlg").hidden=false;b.scrollTop=0;if(on)on.scrollIntoView({block:"center"})}catch(e){fail(e)}}
+function closeBtn(b){const d=el("div","btns"),x=el("button","btn","Close");x.onclick=closeDlg;d.append(x);b.append(d)}
+function closeDlg(){$("#dlg").hidden=true}
+$("#dlg").onclick=e=>{if(e.target==$("#dlg"))closeDlg()};
+
+// ---- movies and series
+let cat="";
+async function drawLib(){const s=tab=="series"?1:0,box=$("#lib .cats");box.textContent="";$("#lib .grid").textContent="";cat="";box.append(el("div","empty","Loading…"));const my=tab;
+  try{const j=await api("/api/cats",{series:s});if(tab!=my)return;box.textContent="";if(j.problem)say(j.problem,6000);
+    for(const[n,c]of[["Recently added",""],...j.cats]){const b=el("button","row"+(c===""?" on":""));b.append(el("span","grow ell",n),el("span","s",c));
+      b.onclick=()=>{cat=c===""?"":n;$("#q").value="";for(const x of box.children)x.classList.toggle("on",x===b);drawItems()};box.append(b)}
+    drawItems()}catch(e){box.textContent="";fail(e)}}
+function drawItems(){const s=tab=="series"?1:0,g=$("#lib .grid"),sc=g.parentNode,q=$("#q").value.trim();g.textContent="";sc.scrollTop=0;
+  swap("it",pager(sc,o=>api("/api/items",{series:s,cat,q,o}),(l,first,total)=>{if(!total)g.append(el("div","empty","Nothing found."));
+    for(const i of l){const b=el("button","p"),im=el("div","im",i.name);if(i.poster){const p=img(i.poster,"");p.onerror=()=>p.remove();im.append(p)}b.append(im,el("span","ell",i.name));b.onclick=()=>title(i,s);g.append(b)}}))}
+async function title(i,s){const b=$("#box");b.textContent="";b.append(el("h1","",i.name),el("p","s","Loading…"));$("#dlg").hidden=false;
+  try{const j=await api("/api/info",{series:s,id:i.id});b.textContent="";const hd=el("div","hd"),t=el("div","grow");if(j.poster){const p=img(j.poster,"");p.onerror=()=>p.remove();hd.append(p)}
+    t.append(el("h1","",j.name),el("span","s",[j.year,j.genre,j.duration,j.rating&&"★ "+j.rating].filter(Boolean).join("  ·  ")));if(j.plot)t.append(el("p","",j.plot));if(j.cast)t.append(el("p","s",j.cast));hd.append(t);b.append(hd);
+    if(!s){const d=el("div","btns");if(j.pos>0)d.append(pbtn("▶ Resume "+dur(j.pos/1000),()=>vod("movie",j.id,j.ext,j.name,j.key,j.pos),true));d.append(pbtn(j.pos>0?"From the start":"▶ Play",()=>vod("movie",j.id,j.ext,j.name,j.key,0),!(j.pos>0)));t.append(d)}
+    else for(const se of j.seasons||[]){b.append(el("h3","","Season "+se.n));for(const e of se.eps){const r=el("button","row"),g=el("span","grow");r.append(el("span","num",e.num),g);g.append(el("span","",(e.seen?"✓ ":"")+(e.title||"Episode "+e.num)));
+      if(e.pos>0)g.append(el("span","ell s","Resume at "+dur(e.pos/1000)));else if(e.plot)g.append(el("span","ell s",e.plot));
+      r.onclick=()=>vod("episode",e.id,e.ext,j.name+"  ·  "+(e.title||"S"+se.n+" E"+e.num),e.key,e.pos);b.append(r)}}
+    closeBtn(b);b.scrollTop=0}catch(e){closeDlg();fail(e)}}
+function pbtn(t,f,pri){const b=el("button","btn"+(pri?" pri":""),t);b.onclick=f;return b}
+
+// ---- playing
+let hls=null,mts=null,seq=0;
+function drop(){if(hls){hls.destroy();hls=null}if(mts){mts.destroy();mts=null}v.onerror=null;v.removeAttribute("src");v.load()}
+function script(u){return new Promise((ok,no)=>{const s=document.createElement("script");s.src=u;s.onload=ok;s.onerror=()=>no(new Error("A player part could not be loaded (no internet?)"));document.head.append(s)})}
+const nativeHls=/iP(hone|ad|od)|Macintosh/.test(navigator.userAgent)&&!/Chrome|Firefox/.test(navigator.userAgent);
+async function open(params,info,force){
+  const my=++seq;savePos();if(cur&&cur.sid)api("/api/stop",{sid:cur.sid},true).catch(()=>{});
+  drop();v.play().catch(()=>{});  /* inside the tap: lets iOS start the sound later */
+  cur={...info,params,tries:info.tries||0};say(info.type=="live"?"Opening "+info.name+"…":"Opening…");mark();controls();
+  try{
+    const j=await api("/api/play",force?{...params,force:1}:params,true);
+    if(my!=seq){api("/api/stop",{sid:j.sid},true).catch(()=>{});return}
+    cur.sid=j.sid;controls();
+    if(j.video==0x24&&info.type=="live"&&!params.raw){open({...params,raw:1},info,force);return}  // HEVC in TS: Safari needs help
+    if(params.raw){
+      if(!window.mpegts)await script("https://cdn.jsdelivr.net/npm/mpegts.js@1.8.0/dist/mpegts.js");
+      if(!mpegts.isSupported())throw new Error("This device can't play this channel's format. Try its HD version.");
+      mts=mpegts.createPlayer({type:"mpegts",isLive:true,url:location.origin+j.url},{liveBufferLatencyChasing:false,enableStashBuffer:true,autoCleanupSourceBuffer:true});
+      mts.on(mpegts.Events.ERROR,()=>{if(my==seq)again()});mts.attachMediaElement(v);mts.load();
+    }else if(info.type=="movie"||info.type=="episode"||nativeHls){v.src=j.url}
+    else{
+      if(!window.Hls)await script("https://cdn.jsdelivr.net/npm/hls.js@1.5.13/dist/hls.min.js");
+      if(my!=seq)return;
+      hls=new Hls(info.type=="replay"?{startPosition:0}:{});hls.on(Hls.Events.ERROR,(e,d)=>{if(d.fatal&&my==seq)again(d.details)});hls.loadSource(j.url);hls.attachMedia(v)}
+    v.onerror=()=>{if(my==seq)again(v.error&&v.error.message)};
+    if(info.pos>30000)v.addEventListener("loadedmetadata",()=>{if(my==seq)v.currentTime=info.pos/1000},{once:true});
+    closeDlg();
+    try{await v.play()}catch(x){if(my==seq&&x.name=="NotAllowedError")say("Tap ▶ to start.",4000)}
+  }catch(e){if(my!=seq)return;cur.sid=null;controls();
+    if(e.busy)say(e.message,0,"Watch here instead",()=>open(params,info,true));else say(e.message+"",0,"Try again",()=>open(params,info))}
+}
+function again(why){const c=cur;if(!c)return;if(c.tries<3){const pos=c.type=="movie"||c.type=="episode"?(v.currentTime*1000|0):c.pos,info={...c,tries:c.tries+1,pos};
+    const my=seq;say("Reconnecting…");setTimeout(()=>{if(my!=seq)return;c.type=="replay"?seekReplay(replayPos(),info.tries):open(c.params,info)},1500)}
+  else say(c.type=="live"?c.name+" isn't playing right now.\nTry another channel, or its HD version.":"This title isn't playing.\nIts video or sound format may not work in Safari.",0,"Try again",()=>open(c.params,{...c,tries:0}))}
+function playLive(c){card(c);open({type:"live",id:c.id},{type:"live",id:c.id,name:c.name,ch:c})}
+function replay(c,p){const end=Math.min(p.e,Date.now()-12e4);open({type:"replay",id:c.id,from:p.s,to:p.e},{type:"replay",id:c.id,name:c.name,ch:c,p,base:p.s-p.s%6e4,end})}
+const replayPos=()=>cur.base+v.currentTime*1000;
+function seekReplay(t,tries){const c=cur;t=Math.max(c.p.s,Math.min(t,c.end));const base=t-t%6e4;open({type:"replay",id:c.id,from:base,to:c.p.e},{...c,base,tries:tries||0})}
+function vod(type,id,ext,name,key,pos){open({type,id,ext},{type,id,name,key,pos})}
+function savePos(){if(cur&&cur.key&&v.currentTime>30&&v.duration)api("/api/pos",{key:cur.key,pos:v.currentTime*1000|0,dur:v.duration*1000|0},true).catch(()=>{})}
+setInterval(savePos,15000);
+function mark(){for(const r of document.querySelectorAll("#chans .row"))r.classList.toggle("on",!!cur&&r.dataset.id==cur.id)}
+v.addEventListener("playing",()=>{say();if(cur)setTimeout(()=>{if(cur&&!v.paused)cur.tries=0},20000);controls();poke()});
+v.addEventListener("waiting",()=>{clearTimeout(msgT);msgT=setTimeout(()=>{if(v.readyState<3&&!v.paused&&cur)say("Buffering…",8000)},2500)});
+v.addEventListener("ended",()=>{savePos();if(cur&&cur.type=="live")again();else if(isVod())$("#bstop").click();else $("#ui").classList.remove("off")});
+// A live channel paused for long has been closed on the TV: pick it up again.
+let pausedAt=0;v.addEventListener("pause",()=>{pausedAt=Date.now();controls()});
+$("#bplay").onclick=()=>{if(!cur)return;if(!v.paused){v.pause();return}const gone=Date.now()-pausedAt;
+  if(cur.type=="live"&&gone>2e4)open(cur.params,{...cur,tries:0});else if(cur.type=="replay"&&gone>12e4)seekReplay(replayPos());else v.play().catch(()=>open(cur.params,{...cur,tries:0}))};
+$("#bstop").onclick=()=>{savePos();seq++;if(cur&&cur.sid)api("/api/stop",{sid:cur.sid},true).catch(()=>{});drop();cur=null;say();card(null);mark();controls();poke()};
+$("#bmute").onclick=()=>{v.muted=!v.muted;controls()};
+$("#bfull").onclick=()=>{if(v.webkitEnterFullscreen&&nativeHls)v.webkitEnterFullscreen();else if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()};
+if(document.pictureInPictureEnabled||v.webkitSupportsPresentationMode){$("#bpip").hidden=false;$("#bpip").onclick=()=>{if(v.webkitSupportsPresentationMode)v.webkitSetPresentationMode(v.webkitPresentationMode=="picture-in-picture"?"inline":"picture-in-picture");else if(document.pictureInPictureElement)document.exitPictureInPicture();else v.requestPictureInPicture().catch(()=>{})}}
+if(v.webkitShowPlaybackTargetPicker){$("#bair").hidden=false;$("#bair").onclick=()=>v.webkitShowPlaybackTargetPicker()}
+for(const b of document.querySelectorAll("[data-sk]"))b.onclick=()=>{const d=+b.dataset.sk;if(!cur)return;if(cur.type=="replay")seekReplay(replayPos()+d*1000);else if(v.duration)v.currentTime=Math.max(0,Math.min(v.duration-2,v.currentTime+d))};
+let drag=false;const sk=$("#seek");sk.oninput=()=>{drag=true;tick()};
+sk.onchange=()=>{drag=false;if(!cur)return;const f=sk.value/1000;if(cur.type=="replay")seekReplay(cur.p.s+f*(cur.end-cur.p.s));else if(v.duration)v.currentTime=f*v.duration};
+const isVod=()=>!!cur&&(cur.type=="movie"||cur.type=="episode");
+function controls(){$("#ui").classList.toggle("watch",isVod()&&!!cur.sid);$("#ctl").hidden=!cur;$("#bplay").textContent=v.paused?"▶":"❚❚";$("#bmute").textContent=v.muted?"🔇":"🔊";const can=!!cur&&cur.type!="live";sk.hidden=!can;for(const b of document.querySelectorAll("[data-sk]"))b.hidden=!can;tick()}
+function tick(){if(!cur)return;const c=cur;
+  if(c.type=="live"){const n=c.ch.now;$("#t1").textContent=c.ch.no+"   "+c.name;$("#t2").textContent=n?n.t+"  ·  "+hm(n.s)+" – "+hm(n.e):""}
+  else if(c.type=="replay"){const f=drag?sk.value/1000:(replayPos()-c.p.s)/(c.end-c.p.s),t=c.p.s+f*(c.end-c.p.s);if(!drag)sk.value=f*1000;$("#t1").textContent="↺ "+c.p.t;$("#t2").textContent=c.name+"  ·  "+hm(t)+"  of  "+hm(c.p.s)+" – "+hm(c.p.e)}
+  else{const d=v.duration||0,f=drag?sk.value/1000:d?v.currentTime/d:0;if(!drag)sk.value=f*1000;$("#t1").textContent=c.name;$("#t2").textContent=d?dur(f*d)+" / "+dur(d):""}}
+setInterval(tick,1000);
+// What's on now, once a minute
+setInterval(async()=>{if(cur&&cur.type=="live"&&cur.ch.now&&cur.ch.now.e<Date.now())try{const j=await api("/api/epg",{id:cur.id});cur.ch.now=j.now;cur.ch.next=j.next;if(!$("#card").hidden)card(cur.ch)}catch(e){}},60000);
+
+// ---- tap the picture to show or hide the menus; they fade by themselves while a picture plays
+let uiT;
+function hideUi(){if(cur&&!v.paused)$("#ui").classList.add("off")}
+function poke(){clearTimeout(uiT);$("#ui").classList.remove("off");uiT=setTimeout(()=>{if(document.activeElement!=$("#q")&&$("#dlg").hidden&&$("#msg").hidden&&(tab=="live"||tab=="guide"||isVod()))hideUi()},9000)}
+v.onclick=()=>{poke()};
+$("#ui").addEventListener("pointerdown",poke,{passive:true});$("#ui").addEventListener("scroll",poke,{passive:true,capture:true});
+$("#side").addEventListener("click",()=>{});
+document.addEventListener("pointermove",e=>{if(e.pointerType=="mouse")poke()},{passive:true});
+$("main").addEventListener("click",e=>{if(e.target==$("main")||e.target==$("#live")||e.target==$("#side"))hideUi()});
+$("#ui").addEventListener("click",e=>{if(e.target==$("#ui"))hideUi()});
+addEventListener("keydown",e=>{if(e.target.tagName=="INPUT")return;poke();if(e.key==" "){e.preventDefault();$("#bplay").click()}if(e.key=="Escape")closeDlg()});
+addEventListener("pagehide",()=>{savePos();if(cur&&cur.sid&&navigator.sendBeacon)navigator.sendBeacon("/api/stop",new URLSearchParams({sid:cur.sid}))});
+boot();
+</script>
+</body>
+</html>

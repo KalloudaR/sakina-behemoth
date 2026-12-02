@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Literal colors on purpose: Fire OS 6 crashes on radial gradients that use theme attributes. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape><solid android:color="#000000" /></shape>
+    </item>
+    <item>
+        <shape>
+            <gradient
+                android:centerX="0.15"
+                android:centerY="0.0"
+                android:endColor="#00E50914"
+                android:gradientRadius="900dp"
+                android:startColor="#1AE50914"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>

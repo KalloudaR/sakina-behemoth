@@ -1,0 +1,409 @@
+package com.kj.glassiptv;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.recyclerview.widget.GridLayoutManager;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.bumptech.glide.Glide;
+import com.bumptech.glide.load.DataSource;
+import com.bumptech.glide.load.engine.GlideException;
+import com.bumptech.glide.request.RequestListener;
+import com.bumptech.glide.request.target.Target;
+
+import android.graphics.drawable.Drawable;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Movies or Series: categories on the left, a poster grid on the right, search on top. */
+public class LibraryActivity extends Activity {
+    static final String EXTRA_SERIES = "series";
+    private static final int SPAN = 5;
+    private static final String C_CONTINUE = "Continue watching", C_RECENT = "Recently added", C_ALL = "All";
+
+    private boolean isSeries;
+    private Vod.Library lib;
+    private final List<String> catList = new ArrayList<>();
+    private List<Vod.Item> shown = new ArrayList<>();
+    private String curCat;
+    private String query = "";
+
+    private RecyclerView catsRv, gridRv;
+    private TextView catTitle, status;
+    private EditText search;
+    private final CatAdapter ca = new CatAdapter();
+    private final PosterAdapter pa = new PosterAdapter();
+    private final Handler h = new Handler(Looper.getMainLooper());
+    private long catKeyAt;
+    private String pendingCat;
+    private final Runnable applyCat = () -> {
+        if (pendingCat != null && !pendingCat.equals(curCat)) showCat(pendingCat);
+    };
+    private final Runnable applySearch = this::runSearch;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        Skin.apply(this);
+        super.onCreate(b);
+        setContentView(R.layout.activity_library);
+        isSeries = getIntent().getBooleanExtra(EXTRA_SERIES, false);
+        ((TextView) findViewById(R.id.lib_title)).setText(isSeries ? "Series" : "Movies");
+        catsRv = findViewById(R.id.cats);
+        gridRv = findViewById(R.id.grid);
+        catTitle = findViewById(R.id.cat_title);
+        status = findViewById(R.id.lib_status);
+        search = findViewById(R.id.search);
+
+        catsRv.setLayoutManager(new LinearLayoutManager(this));
+        catsRv.setAdapter(ca);
+        catsRv.setItemAnimator(null);
+        gridRv.setLayoutManager(new GridLayoutManager(this, SPAN));
+        gridRv.setAdapter(pa);
+        gridRv.setItemAnimator(null);
+
+        search.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b2, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b2, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                h.removeCallbacks(applySearch);
+                h.postDelayed(applySearch, 500);
+            }
+        });
+        search.setOnEditorActionListener((v, id, ev) -> {
+            if (id == EditorInfo.IME_ACTION_SEARCH || id == EditorInfo.IME_ACTION_DONE) {
+                h.removeCallbacks(applySearch);
+                runSearch();
+                if (!shown.isEmpty()) focusGrid(0);
+                return true;
+            }
+            return false;
+        });
+        search.setOnKeyListener((v, k, e) -> {
+            if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_DOWN) {
+                focusCat();
+                return true;
+            }
+            return false;
+        });
+
+        status.setText("Loading " + (isSeries ? "series" : "movies") + "…");
+        Vod.library(this, isSeries, (l, err) -> {
+            if (isFinishing()) return;
+            if (l == null) {
+                status.setText("Could not load " + (isSeries ? "series" : "movies") + ":\n" + err);
+                return;
+            }
+            lib = l;
+            buildCats();
+            showCat(catList.get(0));
+            focusCat();
+            if (l.problem != null) android.widget.Toast.makeText(this, l.problem, android.widget.Toast.LENGTH_LONG).show();
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (lib != null) {
+            // "Continue watching" and progress bars may have changed while a title was playing.
+            String keep = curCat;
+            boolean had = catList.contains(C_CONTINUE);
+            if (had != !continueList().isEmpty()) buildCats();
+            if (query.isEmpty() && C_CONTINUE.equals(keep)) {
+                curCat = null;
+                showCat(catList.contains(keep) ? keep : catList.get(0));
+                if (!shown.isEmpty()) focusGrid(0);  // the title just watched moved to the front
+            } else {
+                // Same list, same place: only the progress bars may differ.
+                pa.notifyItemRangeChanged(0, shown.size(), "p");
+            }
+        }
+    }
+
+    private void buildCats() {
+        catList.clear();
+        if (!continueList().isEmpty()) catList.add(C_CONTINUE);
+        catList.add(C_RECENT);
+        catList.add(C_ALL);
+        catList.addAll(lib.cats.keySet());
+        ca.notifyDataSetChanged();
+    }
+
+    private List<Vod.Item> continueList() {
+        ArrayList<Vod.Item> l = new ArrayList<>();
+        if (lib == null) return l;
+        for (String id : Resume.recent(this, isSeries ? "s" : "m")) {
+            Vod.Item it = lib.byId.get(id);
+            if (it != null) l.add(it);
+        }
+        return l;
+    }
+
+    private List<Vod.Item> itemsFor(String cat) {
+        if (C_CONTINUE.equals(cat)) return continueList();
+        if (C_RECENT.equals(cat)) return Vod.recentlyAdded(lib, 200);
+        if (C_ALL.equals(cat)) return lib.all;
+        List<Vod.Item> l = lib.cats.get(cat);
+        return l == null ? new ArrayList<>() : l;
+    }
+
+    private void showCat(String cat) {
+        curCat = cat;
+        if (!query.isEmpty()) {
+            query = "";
+            search.setText("");
+        }
+        shown = itemsFor(cat);
+        pa.notifyDataSetChanged();
+        gridRv.scrollToPosition(0);
+        catTitle.setText(cat + "   ·   " + shown.size());
+        status.setText(shown.isEmpty() ? "Nothing here" : "");
+        ca.notifyItemRangeChanged(0, catList.size(), "sel");
+    }
+
+    private void runSearch() {
+        if (lib == null) return;
+        String q = search.getText().toString().trim();
+        if (q.equals(query)) return;
+        query = q;
+        if (q.isEmpty()) {
+            String c = curCat == null ? catList.get(0) : curCat;
+            curCat = null;
+            showCat(c);
+            return;
+        }
+        shown = Vod.search(lib, q);
+        pa.notifyDataSetChanged();
+        gridRv.scrollToPosition(0);
+        catTitle.setText("Search “" + q + "”   ·   " + shown.size() + " found");
+        status.setText(shown.isEmpty() ? "No " + (isSeries ? "series" : "movies") + " match “" + q + "”" : "");
+    }
+
+    private void focusCat() {
+        int i = Math.max(0, catList.indexOf(curCat));
+        focusPos(catsRv, i);
+    }
+
+    private void focusGrid(int pos) {
+        focusPos(gridRv, pos);
+    }
+
+    private void focusPos(RecyclerView rv, int pos) {
+        RecyclerView.Adapter<?> ad = rv.getAdapter();
+        if (ad == null || pos < 0 || pos >= ad.getItemCount()) return;
+        rv.scrollToPosition(pos);
+        focusLater(rv, pos, 8);
+    }
+
+    private void focusLater(RecyclerView rv, int pos, int tries) {
+        rv.postDelayed(() -> {
+            RecyclerView.ViewHolder vh = rv.hasPendingAdapterUpdates() ? null : rv.findViewHolderForAdapterPosition(pos);
+            if (vh != null) vh.itemView.requestFocus();
+            else if (tries > 0) focusLater(rv, pos, tries - 1);
+        }, 40);
+    }
+
+    private void open(Vod.Item it) {
+        startActivity(new Intent(this, DetailsActivity.class)
+                .putExtra(DetailsActivity.EXTRA_SERIES, it.series)
+                .putExtra(DetailsActivity.EXTRA_ID, it.id));
+    }
+
+    // ------------------------------------------------------------------ adapters
+
+    private final class CatAdapter extends RecyclerView.Adapter<CatAdapter.VH> {
+        final class VH extends RecyclerView.ViewHolder {
+            final TextView name, count;
+            String c;
+
+            VH(View v) {
+                super(v);
+                name = v.findViewById(R.id.g_name);
+                count = v.findViewById(R.id.g_count);
+            }
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            View v = getLayoutInflater().inflate(R.layout.item_group, parent, false);
+            VH vh = new VH(v);
+            v.setOnFocusChangeListener((x, has) -> {
+                if (has && vh.c != null && SystemClock.uptimeMillis() - catKeyAt < 1000) {
+                    pendingCat = vh.c;
+                    h.removeCallbacks(applyCat);
+                    h.postDelayed(applyCat, 300);
+                }
+            });
+            v.setOnClickListener(x -> openCat(vh.c));
+            v.setOnKeyListener((x, k, e) -> {
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+                catKeyAt = SystemClock.uptimeMillis();
+                int p = vh.getBindingAdapterPosition();
+                if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    openCat(vh.c);
+                    return true;
+                }
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT) return true;
+                if (k == KeyEvent.KEYCODE_DPAD_UP && p == 0) {
+                    search.requestFocus();
+                    return true;
+                }
+                return k == KeyEvent.KEYCODE_DPAD_DOWN && p == getItemCount() - 1;
+            });
+            return vh;
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH vh, int pos) {
+            String c = catList.get(pos);
+            vh.c = c;
+            vh.name.setText(c);
+            vh.count.setText(C_RECENT.equals(c) ? "" : String.valueOf(itemsFor(c).size()));
+            vh.itemView.setActivated(query.isEmpty() && c.equals(curCat));
+        }
+
+        @Override
+        public int getItemCount() {
+            return catList.size();
+        }
+    }
+
+    private void openCat(String c) {
+        h.removeCallbacks(applyCat);
+        if (c == null) return;
+        if (!c.equals(curCat) || !query.isEmpty()) showCat(c);
+        if (!shown.isEmpty()) focusGrid(0);
+    }
+
+    private final class PosterAdapter extends RecyclerView.Adapter<PosterAdapter.VH> {
+        final class VH extends RecyclerView.ViewHolder {
+            final ImageView img;
+            final TextView name, rating, fallback;
+            final ProgressBar prog;
+            Vod.Item it;
+
+            VH(View v) {
+                super(v);
+                img = v.findViewById(R.id.p_img);
+                name = v.findViewById(R.id.p_name);
+                rating = v.findViewById(R.id.p_rating);
+                fallback = v.findViewById(R.id.p_fallback);
+                prog = v.findViewById(R.id.p_prog);
+            }
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            View v = getLayoutInflater().inflate(R.layout.item_poster, parent, false);
+            VH vh = new VH(v);
+            v.setOnFocusChangeListener((x, has) -> {
+                x.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(120).start();
+                if (has && vh.it != null) catTitle.setText(titleLine(vh.it));
+            });
+            v.setOnClickListener(x -> {
+                if (vh.it != null) open(vh.it);
+            });
+            v.setOnKeyListener((x, k, e) -> {
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+                int p = vh.getBindingAdapterPosition();
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT && p % SPAN == 0) {
+                    focusCat();
+                    return true;
+                }
+                if (k == KeyEvent.KEYCODE_DPAD_UP && p < SPAN) {
+                    search.requestFocus();
+                    return true;
+                }
+                return false;
+            });
+            return vh;
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH vh, int pos) {
+            bind(vh, pos, true);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH vh, int pos, @NonNull List<Object> payloads) {
+            bind(vh, pos, payloads.isEmpty());
+        }
+
+        private void bind(VH vh, int pos, boolean full) {
+            Vod.Item it = shown.get(pos);
+            if (full || vh.it != it) {
+                vh.it = it;
+                vh.name.setText(it.name);
+                vh.rating.setText(it.rating.isEmpty() ? "" : "★ " + it.rating);
+                vh.rating.setVisibility(it.rating.isEmpty() ? View.GONE : View.VISIBLE);
+                vh.fallback.setText(it.name);
+                vh.fallback.setVisibility(it.poster.isEmpty() ? View.VISIBLE : View.GONE);
+                if (it.poster.isEmpty()) {
+                    Glide.with(LibraryActivity.this).clear(vh.img);
+                    vh.img.setImageDrawable(null);
+                } else {
+                    Glide.with(LibraryActivity.this).load(it.poster).centerCrop().listener(new RequestListener<Drawable>() {
+                        @Override
+                        public boolean onLoadFailed(@Nullable GlideException e, Object m, @NonNull Target<Drawable> t, boolean first) {
+                            vh.fallback.setVisibility(View.VISIBLE);
+                            return false;
+                        }
+
+                        @Override
+                        public boolean onResourceReady(@NonNull Drawable r, @NonNull Object m, Target<Drawable> t, @NonNull DataSource d, boolean first) {
+                            return false;
+                        }
+                    }).into(vh.img);
+                }
+            }
+            int prog = isSeries ? 0 : Resume.progress(LibraryActivity.this, it.key());
+            vh.prog.setVisibility(prog > 0 ? View.VISIBLE : View.GONE);
+            vh.prog.setProgress(prog);
+        }
+
+        @Override
+        public int getItemCount() {
+            return shown.size();
+        }
+    }
+
+    private String titleLine(Vod.Item it) {
+        String where = query.isEmpty() ? curCat : "Search “" + query + "”";
+        if (Providers.combined(this)) where += "   ·   " + Providers.name(this, Providers.owner(it.id));
+        return where + "   ·   " + it.name;
+    }
+
+    @Override
+    protected void onDestroy() {
+        h.removeCallbacksAndMessages(null);
+        super.onDestroy();
+    }
+}

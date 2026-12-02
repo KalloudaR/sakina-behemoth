@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/vplayer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:keepScreenOn="true"
+        app:controller_layout_id="@layout/vod_controls"
+        app:show_timeout="4000"
+        app:resize_mode="fit"
+        app:show_buffering="always"
+        app:show_subtitle_button="true"
+        app:shutter_background_color="#000000"
+        app:surface_type="surface_view"
+        app:use_controller="true" />
+
+    <TextView
+        android:id="@+id/v_ptitle"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="@drawable/top_shade"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:paddingStart="40dp"
+        android:paddingTop="26dp"
+        android:paddingEnd="40dp"
+        android:paddingBottom="40dp"
+        android:singleLine="true"
+        android:textColor="#FFFFFF"
+        android:textSize="22sp" />
+
+    <TextView
+        android:id="@+id/v_pmsg"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:layout_marginStart="80dp"
+        android:layout_marginEnd="80dp"
+        android:background="@drawable/card_bg"
+        android:gravity="center"
+        android:padding="22dp"
+        android:textColor="#FFFFFF"
+        android:textSize="18sp"
+        android:visibility="gone" />
+
+    <TextView
+        android:id="@+id/v_skip"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="172dp"
+        android:background="@drawable/card_bg"
+        android:fontFamily="sans-serif-medium"
+        android:gravity="center"
+        android:paddingStart="22dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="22dp"
+        android:paddingBottom="10dp"
+        android:textColor="#FFFFFF"
+        android:textSize="20sp"
+        android:visibility="gone" />
+</FrameLayout>

@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?attr/skBgDrawable"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingStart="120dp"
+        android:paddingTop="36dp"
+        android:paddingEnd="120dp"
+        android:paddingBottom="48dp">
+
+        <TextView
+            android:id="@+id/setup_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:text="Behemoth  ·  Playlist settings"
+            android:textColor="#FFFFFF"
+            android:textSize="28sp" />
+
+        <TextView
+            android:id="@+id/web_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/card_bg"
+            android:padding="14dp"
+            android:textColor="?attr/skAccentLight"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/account"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:textColor="?attr/skSub"
+            android:textSize="15sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/b_xtream"
+                style="@style/TvButton"
+                android:text="Xtream Codes login" />
+
+            <Button
+                android:id="@+id/b_m3u"
+                style="@style/TvButton"
+                android:text="M3U playlist URL" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/xt_box"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/TvLabel" android:text="Server URL (with port), e.g. http://example.com:8080" />
+            <EditText android:id="@+id/server" style="@style/TvEdit" android:inputType="textUri" />
+
+            <TextView style="@style/TvLabel" android:text="Username" />
+            <EditText android:id="@+id/user" style="@style/TvEdit" android:inputType="text|textNoSuggestions" />
+
+            <TextView style="@style/TvLabel" android:text="Password" />
+            <EditText android:id="@+id/pass" style="@style/TvEdit" android:inputType="textPassword" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/m3u_box"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
+
+            <TextView style="@style/TvLabel" android:text="M3U playlist URL" />
+            <EditText android:id="@+id/m3u" style="@style/TvEdit" android:inputType="textUri" />
+        </LinearLayout>
+
+        <TextView style="@style/TvLabel" android:text="TV guide (XMLTV) URL – optional, Xtream fills it in automatically" />
+        <EditText android:id="@+id/epg" style="@style/TvEdit" android:inputType="textUri" />
+
+        <LinearLayout
+            android:id="@+id/fmt_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="16dp"
+                android:text="Stream format"
+                android:textColor="?attr/skSub"
+                android:textSize="15sp" />
+
+            <Button android:id="@+id/b_ts" style="@style/TvButton" android:text="MPEG-TS (.ts)" />
+            <Button android:id="@+id/b_hls" style="@style/TvButton" android:text="HLS (.m3u8)" />
+        </LinearLayout>
+
+        <TextView style="@style/TvLabel" android:text="User agent (change only if your provider asks for a specific one)" />
+        <EditText android:id="@+id/ua" style="@style/TvEdit" android:inputType="text|textNoSuggestions" />
+
+        <TextView style="@style/TvLabel" android:text="TV guide time shift in hours (use if programme times are off, e.g. -1 or 2)" />
+        <EditText android:id="@+id/shift" style="@style/TvEdit" android:inputType="numberSigned" />
+
+        <Button
+            android:id="@+id/save"
+            style="@style/TvButton"
+            android:layout_width="match_parent"
+            android:layout_marginTop="22dp"
+            android:layout_marginEnd="0dp"
+            android:text="Save and load channels" />
+
+        <TextView
+            android:id="@+id/setup_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:textColor="?attr/skSub"
+            android:textSize="16sp" />
+    </LinearLayout>
+</ScrollView>

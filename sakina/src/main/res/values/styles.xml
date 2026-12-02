@@ -1,0 +1,11 @@
+<resources>
+    <style name="SakinaHome" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorAccent">#FFD27A</item>
+        <item name="android:alertDialogTheme">@style/SakinaDialog</item>
+    </style>
+    <style name="SakinaDialog" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#FFD27A</item>
+    </style>
+    <style name="SakinaFloating" parent="android:Theme.Translucent.NoTitleBar" />
+</resources>

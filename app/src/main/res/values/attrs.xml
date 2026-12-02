@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="skBg" format="color" />
+    <attr name="skSurface" format="color" />
+    <attr name="skSurface2" format="color" />
+    <attr name="skField" format="color" />
+    <attr name="skStroke" format="color" />
+    <attr name="skSelected" format="color" />
+    <attr name="skAccent" format="color" />
+    <attr name="skAccentDim" format="color" />
+    <attr name="skAccentLight" format="color" />
+    <attr name="skSub" format="color" />
+    <attr name="skOverlay" format="color" />
+    <attr name="skScrim" format="color" />
+    <attr name="skFade" format="color" />
+    <attr name="skPanelFade" format="color" />
+    <attr name="skCard" format="color" />
+    <attr name="skGlow" format="color" />
+    <attr name="skBgDrawable" format="reference" />
+</resources>

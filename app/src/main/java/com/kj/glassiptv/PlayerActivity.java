@@ -1,0 +1,1580 @@
+package com.kj.glassiptv;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.ExoPlayer;
+import android.util.Log;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
+import androidx.media3.ui.PlayerView;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+
+import com.bumptech.glide.Glide;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+@OptIn(markerClass = UnstableApi.class)
+public class PlayerActivity extends Activity implements Repo.Listener, RecordService.Listener {
+    private Repo repo;
+    private SharedPreferences sp;
+    private String provId;
+    private final Handler h = new Handler(Looper.getMainLooper());
+
+    private ExoPlayer player;
+    private PlayerView pv;
+    private View banner, panel, guide, menu, details;
+    private TextView status, note, numEntry, bName, bNow, bNext, bClock, groupTitle;
+    private TextView dTitle, dTime, dDesc, dNext, gChannel, gTitle, gTime, gDesc;
+    private ImageView bLogo;
+    private ProgressBar bProg;
+    private RecyclerView groupsRv, channelsRv;
+    private LinearLayout menuList;
+    private EpgGridView grid;
+    private RecentStrip recent;
+
+    private Channel cur, prev, focused;
+    private String curGroup;
+    private List<String> groupList = new ArrayList<>();
+    private List<Channel> panelList = new ArrayList<>();
+    private final GroupAdapter ga = new GroupAdapter();
+    private final ChannelAdapter ca = new ChannelAdapter();
+    private boolean started;
+    private int retries;
+    private long backAt;
+    private final StringBuilder digits = new StringBuilder();
+    private String pendingGroup;
+    private long groupKeyAt;
+    private int swallowUp = -1;
+    private static final String TAG = "GlassIPTV";
+    private long stateSince, renderedAt;
+    private int watchdogFixes;
+    private long pausedAt = -10_000;
+
+    private final Runnable hideBanner = () -> banner.setVisibility(View.GONE);
+    private final Runnable hidePanelR = this::hidePanel;
+    private final Runnable hideNote = () -> note.setVisibility(View.GONE);
+    private final Runnable tuneDigits = this::tuneDigits;
+    private final Runnable applyGroup = () -> {
+        if (pendingGroup != null && !pendingGroup.equals(curGroup) && !isLibrary(pendingGroup)) setGroup(pendingGroup, false);
+    };
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            refreshTimes();
+            h.postDelayed(this, 30_000);
+        }
+    };
+
+    // ------------------------------------------------------------------ lifecycle
+
+    @Override
+    protected void onCreate(Bundle b) {
+        Skin.apply(this);
+        super.onCreate(b);
+        repo = Repo.get(this);
+        sp = Prefs.get(this);
+        provId = Providers.active(this);
+        setContentView(R.layout.activity_player);
+
+        pv = findViewById(R.id.player);
+        pv.setFocusable(false);
+        pv.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        status = findViewById(R.id.status);
+        note = findViewById(R.id.note);
+        numEntry = findViewById(R.id.num_entry);
+        banner = findViewById(R.id.banner);
+        bLogo = findViewById(R.id.b_logo);
+        bName = findViewById(R.id.b_name);
+        bNow = findViewById(R.id.b_now);
+        bNext = findViewById(R.id.b_next);
+        bClock = findViewById(R.id.b_clock);
+        bProg = findViewById(R.id.b_prog);
+        panel = findViewById(R.id.panel);
+        groupsRv = findViewById(R.id.groups);
+        channelsRv = findViewById(R.id.channels);
+        groupTitle = findViewById(R.id.group_title);
+        details = findViewById(R.id.details);
+        dTitle = findViewById(R.id.d_title);
+        dTime = findViewById(R.id.d_time);
+        dDesc = findViewById(R.id.d_desc);
+        dNext = findViewById(R.id.d_next);
+        guide = findViewById(R.id.guide);
+        grid = findViewById(R.id.grid);
+        gChannel = findViewById(R.id.g_channel);
+        gTitle = findViewById(R.id.g_title);
+        gTime = findViewById(R.id.g_time);
+        gDesc = findViewById(R.id.g_desc);
+        menu = findViewById(R.id.menu);
+        menuList = findViewById(R.id.menu_list);
+        // A damaged feed makes the library log hundreds of warnings a second, which costs time and buries ours.
+        androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_ERROR);
+        if (IpadServer.enabled(this)) IpadService.start(this);
+        applyGlass();
+
+        groupsRv.setLayoutManager(new LinearLayoutManager(this));
+        groupsRv.setAdapter(ga);
+        groupsRv.setItemAnimator(null);
+        channelsRv.setLayoutManager(new LinearLayoutManager(this));
+        channelsRv.setAdapter(ca);
+        channelsRv.setItemAnimator(null);
+
+        grid.setup(repo, new EpgGridView.Callback() {
+            @Override
+            public void onPick(Channel c, Programme p, long s, long e) {
+                long now = System.currentTimeMillis();
+                if (e <= now) {
+                    // No guide data for this time: replay the highlighted half hour itself.
+                    replay(c, p != null ? p : new Programme(s, e, "Recording", ""));
+                    return;
+                }
+                if (s > now) {
+                    toggleRecording(c, p, s, e);
+                    return;
+                }
+                if (cur != null && cur.id.equals(c.id)) hideGuide();
+                else play(c);
+            }
+
+            @Override
+            public void onSelect(Channel c, Programme p, long s, long e) {
+                showGuideInfo(c, p, s, e);
+            }
+        });
+
+        recent = new RecentStrip(this, repo, this::play);
+        curGroup = sp.getString(Prefs.GROUP, Repo.G_ALL);
+        repo.addListener(this);
+        RecordService.addListener(this);
+    }
+
+    /** A 1-connection plan can't record and play live at the same time. */
+    private boolean recordingBlocksLive() {
+        Recorder.Rec r = RecordService.active();
+        // A recording from another provider uses that provider's connection, not this one's.
+        if (r == null) return false;
+        String prov = cur != null ? cur.prov : Providers.activeIds(this).isEmpty() ? Providers.FIRST : Providers.activeIds(this).get(0);
+        return (r.provider.isEmpty() || r.provider.equals(prov))
+                && Providers.prefs(this, prov).getInt(Prefs.MAX_CONNS, 0) == 1;
+    }
+
+    private void showRecordingStatus() {
+        Recorder.Rec r = RecordService.active();
+        if (r == null) return;
+        showStatus("●  Recording " + r.channelName + " until " + Fmt.hm(this, r.recordUntil())
+                + "\nYour plan allows 1 stream at a time, so live TV is paused until it finishes."
+                + "\n\n☰ → Stop recording to watch now, or ☰ → Recordings.");
+    }
+
+    @Override
+    public void onRecordingChanged(Recorder.Rec active) {
+        if (!started) return;
+        if (active != null && recordingBlocksLive()) {
+            h.removeCallbacks(connect);
+            releasePlayer();
+            showRecordingStatus();
+        } else if (active == null) {
+            hideStatus();
+            if (cur != null) prepare(cur);
+        }
+        if (vis(guide)) grid.invalidate();
+    }
+
+    /** OK on a programme that hasn't started: schedule it, or cancel it if already scheduled. */
+    private void toggleRecording(Channel c, Programme p, long s, long e) {
+        Recorder.Rec existing = Recorder.find(this, c.id, s);
+        if (existing != null) {
+            Recorder.cancel(this, existing.id);
+            note("Recording cancelled: " + (p != null ? p.title : c.name), false);
+        } else {
+            Recorder.schedule(this, c, p != null ? p.title : c.name, s, e);
+            note("●  Will record " + (p != null ? p.title : c.name) + "  ·  " + Fmt.day(s) + " " + Fmt.range(this, s, e)
+                    + "\n   to " + (Recorder.onUsb(this) ? "the USB drive" : "internal storage") + "   (OK again to cancel)", false);
+        }
+        grid.invalidate();
+    }
+
+    private void recordNow() {
+        Channel c = cur;
+        if (c == null) return;
+        long now = System.currentTimeMillis();
+        Programme p = repo.epg.now(c, now);
+        long end = p != null ? p.stop : now + 60 * 60_000L;
+        Recorder.recordNow(this, c, p != null ? p.title : c.name, end);
+        note("●  Recording " + c.name + " until " + Fmt.hm(this, end + Recorder.POST)
+                + " to " + (Recorder.onUsb(this) ? "the USB drive" : "internal storage"), false);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        syncProvider();
+        started = true;
+        if (!repo.configured()) {
+            // Reuse an existing setup screen: a second one could not open the phone setup page's port.
+            startActivity(new Intent(this, SetupActivity.class).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            return;
+        }
+        repo.start();
+        if (cur == null) cur = pickInitial();
+        if (cur != null) {
+            prepare(cur);
+            showBanner();
+        } else {
+            showStatus("Loading channels…");
+        }
+        h.removeCallbacks(tick);
+        h.postDelayed(tick, 30_000);
+        h.removeCallbacks(watchdog);
+        h.postDelayed(watchdog, 2000);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        // Close the live stream before the next screen (movie, replay, multi-view) opens its own:
+        // one-connection plans refuse or stall overlapping streams.
+        pausedAt = SystemClock.uptimeMillis();
+        started = false;
+        h.removeCallbacks(tick);
+        h.removeCallbacks(watchdog);
+        h.removeCallbacks(connect);
+        releasePlayer();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        syncProvider();
+        if (!started && repo.configured()) {
+            started = true;
+            if (cur == null) cur = pickInitial();
+            if (cur != null) prepare(cur);
+            h.removeCallbacks(tick);
+            h.postDelayed(tick, 30_000);
+            h.removeCallbacks(watchdog);
+            h.postDelayed(watchdog, 2000);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        started = false;
+        h.removeCallbacks(tick);
+        h.removeCallbacks(watchdog);
+        releasePlayer();
+    }
+
+    @Override
+    protected void onDestroy() {
+        repo.removeListener(this);
+        RecordService.removeListener(this);
+        h.removeCallbacksAndMessages(null);
+        releasePlayer();
+        super.onDestroy();
+    }
+
+    /** The provider can change while this screen is in the background (Back out of a new one): follow it. */
+    private void syncProvider() {
+        String id = Providers.active(this);
+        if (id.equals(provId)) return;
+        provId = id;
+        sp = Prefs.get(this);
+        cur = prev = focused = null;
+        curGroup = sp.getString(Prefs.GROUP, Repo.G_ALL);
+    }
+
+    private Channel pickInitial() {
+        Channel c = repo.byId(sp.getString(Prefs.LAST, ""));
+        if (c != null) return c;
+        List<Channel> l = repo.group(curGroup);
+        if (!l.isEmpty()) return l.get(0);
+        return repo.channels.isEmpty() ? null : repo.channels.get(0);
+    }
+
+    // ------------------------------------------------------------------ repo events
+
+    @Override
+    public void onChannels() {
+        syncProvider();
+        Channel upd = cur == null ? null : repo.byId(cur.id);
+        if (upd == null) upd = pickInitial();
+        boolean changed = upd != null && (cur == null || !cur.url.equals(upd.url));
+        cur = upd;
+        if (started && changed) {
+            hideStatus();
+            prepare(cur);
+            showBanner();
+        }
+        if (vis(panel)) {
+            groupList = buildGroupList();
+            ga.notifyDataSetChanged();
+            setGroup(groupList.contains(curGroup) ? curGroup : Repo.G_ALL, false);
+        }
+        if (vis(guide)) grid.refresh();
+    }
+
+    @Override
+    public void onEpg() {
+        refreshTimes();
+        if (vis(guide)) grid.refresh();
+    }
+
+    @Override
+    public void onStatus(String msg, boolean error) {
+        if (!started) return;
+        if (error && repo.channels.isEmpty()) showStatus(msg + "\n\nPress ☰ (Menu) for Settings.");
+        else note(msg, error);
+    }
+
+    // ------------------------------------------------------------------ playback
+
+    private DefaultHttpDataSource.Factory http;
+
+    private void ensurePlayer() {
+        if (player != null) return;
+        http = new DefaultHttpDataSource.Factory()
+                .setUserAgent(cur == null ? Prefs.DEFAULT_UA : Providers.agent(this, cur.prov))
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(12000)
+                // A live stream that stops sending is dead: notice in 8 s and reconnect, not 20 s.
+                .setReadTimeoutMs(8000);
+        // Default TS parsing: the "non-IDR keyframe" / "detect access units" options start decoding mid-GOP,
+        // which hung the Fire TV Stick's hardware decoder (picture frozen, sound playing on).
+        DefaultExtractorsFactory ex = new DefaultExtractorsFactory();
+        // FFmpeg audio first: many channels carry MP2 or AC3 sound that Fire TV's own decoders
+        // don't hand to apps, which played as picture with silence.
+        DefaultRenderersFactory rf = new DefaultRenderersFactory(this).setEnableDecoderFallback(true)
+                .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER);
+        // IPTV over Wi-Fi is bursty: start after ~3 s of video and refill 6 s after a stall, keep up to
+        // a minute, and let time (not the default ~13 MB cap) decide so 4K/8K channels get a real buffer.
+        DefaultLoadControl lc = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(30000, 60000, 2500, 6000)
+                .setTargetBufferBytes(64 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
+        player = new ExoPlayer.Builder(this, rf)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(http, ex))
+                .setLoadControl(lc)
+                .build();
+        RefreshRate.attach(this, player);
+        player.addListener(new Player.Listener() {
+            @Override
+            public void onTracksChanged(@NonNull Tracks tracks) {
+                StringBuilder sb = new StringBuilder();
+                for (Tracks.Group g : tracks.getGroups()) {
+                    if (g.getType() != C.TRACK_TYPE_AUDIO) continue;
+                    for (int i = 0; i < g.length; i++) {
+                        sb.append(g.getTrackFormat(i).sampleMimeType).append(g.isTrackSupported(i) ? " ok" : " UNSUPPORTED")
+                                .append(g.isTrackSelected(i) ? " (playing)" : "").append("; ");
+                    }
+                }
+                Log.w(TAG, "audio on " + (cur == null ? "?" : cur.name) + ": " + (sb.length() == 0 ? "no audio track" : sb));
+            }
+
+            @Override
+            public void onPlaybackStateChanged(int state) {
+                stateSince = SystemClock.uptimeMillis();
+                if (state == Player.STATE_READY) {
+                    retries = 0;
+                    if (status.getTag() != null) hideStatus();
+                } else if (state == Player.STATE_ENDED) {
+                    retry(null);
+                }
+            }
+
+            @Override
+            public void onPlayerError(@NonNull PlaybackException e) {
+                if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && player != null) {
+                    player.seekToDefaultPosition();
+                    player.prepare();
+                    return;
+                }
+                retry(e);
+            }
+        });
+        pv.setPlayer(player);
+    }
+
+    private final Runnable connect = this::connectNow;
+
+    /** An iPad took over the plan's only connection; the next key press takes it back. */
+    private boolean yielded;
+    private final Runnable yieldToIpad = () -> {
+        if (player == null || !started) return;
+        h.removeCallbacks(connect);
+        releasePlayer();
+        yielded = true;
+        showStatus("Watching on the iPad.\n\nPress OK to watch here instead.");
+    };
+
+    /**
+     * Single-connection IPTV plans: the provider counts the old stream until its socket is closed, and
+     * stalls a new one that overlaps it. So stop the old stream first and connect a moment later.
+     */
+    private void prepare(Channel c) {
+        if (c == null) return;
+        ensurePlayer();
+        yielded = false;
+        h.removeCallbacks(connect);
+        boolean hadStream = player.getMediaItemCount() > 0 && player.getPlaybackState() != Player.STATE_IDLE;
+        if (hadStream) player.stop();
+        renderedAt = stateSince = SystemClock.uptimeMillis();
+        // Also wait when coming back from a movie/replay/multi-view screen that just closed its stream.
+        boolean returning = SystemClock.uptimeMillis() - pausedAt < 3000;
+        h.postDelayed(connect, hadStream || returning ? 600 : 0);
+    }
+
+    private void connectNow() {
+        if (player == null || cur == null || !started) return;
+        if (recordingBlocksLive()) {
+            showRecordingStatus();
+            return;
+        }
+        IpadServer.tvTakes(this, cur.prov);
+        IpadServer.tvYield = yieldToIpad;
+        pv.setResizeMode(PictureSize.resizeMode(PictureSize.get(this, cur.id)));
+        MediaItem.Builder mb = new MediaItem.Builder().setUri(cur.url);
+        if (cur.url.toLowerCase(Locale.ROOT).contains(".m3u8")) mb.setMimeType(MimeTypes.APPLICATION_M3U8);
+        http.setUserAgent(Providers.agent(this, cur.prov));  // the channel may be another provider's than the last one
+        player.setMediaItem(mb.build());
+        player.prepare();
+        player.play();
+        renderedAt = stateSince = SystemClock.uptimeMillis();
+    }
+
+    private void play(Channel c) {
+        if (c == null) return;
+        if (cur != null && !cur.id.equals(c.id)) prev = cur;
+        cur = c;
+        retries = 0;
+        watchdogFixes = 0;
+        sp.edit().putString(Prefs.LAST, c.id).apply();
+        repo.addRecent(c.id);
+        hideStatus();
+        if (started) prepare(c);
+        showBanner();
+        if (vis(panel)) ca.notifyItemRangeChanged(0, ca.getItemCount(), "dyn");
+        if (vis(guide)) grid.invalidate();
+    }
+
+    /**
+     * Live IPTV streams can get stuck without an error: picture frozen while sound plays on, or
+     * buffering forever on a connection that went quiet. Check every 2 s and reconnect quietly.
+     */
+    private final Runnable watchdog = new Runnable() {
+        @Override
+        public void run() {
+            h.postDelayed(this, 2000);
+            if (player == null || cur == null || !started) return;
+            long now = SystemClock.uptimeMillis();
+            int state = player.getPlaybackState();
+            if (state == Player.STATE_BUFFERING && player.getPlayWhenReady() && now - stateSince > 20000) {
+                if (watchdogFixes == 0) explainStall();
+                if (watchdogFixes >= 2) {
+                    // Keep looking for it, so a feed that comes back is picked up without a key press.
+                    if (now - stateSince > 30000) {
+                        logStall();
+                        freshStart();
+                    }
+                    if (status.getVisibility() != View.VISIBLE) {
+                        showRetryStatus(cur.name + " isn't sending any picture right now.\nThe provider's feed for this channel may be down."
+                                + "\n\nStill trying every 30 seconds. Or try another channel (the HD/SD version of this one).");
+                    }
+                    return;
+                }
+                watchdogFixes++;
+                logStall();
+                Log.w(TAG, "watchdog: buffering for " + (now - stateSince) / 1000 + " s, reconnecting (" + watchdogFixes + ")");
+                if (watchdogFixes == 1) reconnect();
+                else freshStart();
+                return;
+            }
+            // No "frozen picture" check: Fire OS reports neither decoder counters nor per-frame callbacks
+            // to apps, so any such check misfires and reconnects a channel that is playing fine.
+        }
+    };
+
+    /** What the player has and is waiting for: tells a silent feed from a damaged one. */
+    private void logStall() {
+        StringBuilder sb = new StringBuilder();
+        for (Tracks.Group g : player.getCurrentTracks().getGroups()) {
+            for (int i = 0; i < g.length; i++) if (g.isTrackSelected(i)) sb.append(g.getTrackFormat(i).sampleMimeType).append(' ');
+        }
+        Log.w(TAG, "stalled on " + cur.name + ": position " + player.getCurrentPosition() + " buffered " + player.getBufferedPosition()
+                + " total " + player.getTotalBufferedDuration() + " ms, loading " + player.isLoading() + ", playing " + sb);
+    }
+
+    /** A stream that never starts on a 1-connection plan usually means the connection is taken. */
+    private void explainStall() {
+        final Channel c = cur;
+        if (c == null) return;
+        repo.checkConnections(c.prov, (active, max) -> {
+            Log.w(TAG, "connections in use " + active + " of " + max);
+            if (cur != c || max <= 0 || active < max) return;
+            showRetryStatus("All " + max + (max == 1 ? " connection" : " connections") + " of your plan " + (max == 1 ? "is" : "are")
+                    + " in use.\nAnother device may be watching, or the provider has not released the last stream yet"
+                    + " (this can take a few minutes).\n\nRetrying automatically…");
+        });
+    }
+
+    /** Like leaving and reopening the app: new player and decoders, not just a new connection. */
+    private void freshStart() {
+        releasePlayer();
+        pausedAt = renderedAt = stateSince = SystemClock.uptimeMillis();  // let the old connection close first
+        if (cur != null) prepare(cur);
+    }
+
+    private void reconnect() {
+        renderedAt = SystemClock.uptimeMillis();
+        stateSince = renderedAt;
+        if (cur != null && player != null) prepare(cur);
+    }
+
+    private void retry(PlaybackException e) {
+        if (cur == null || !started) return;
+        Log.w(TAG, "retry " + (retries + 1) + ": " + (e == null ? "stream ended" : e.getErrorCodeName()));
+        if (retries < 4) {
+            retries++;
+            showRetryStatus("Reconnecting to " + cur.name + "…");
+            final Channel c = cur;
+            h.postDelayed(() -> {
+                if (cur == c && player != null) prepare(c);
+            }, 1500L * retries);
+        } else {
+            showRetryStatus(cur.name + " is not available right now\n" + explain(e)
+                    + "\n\nTry another channel, or ☰ → Settings → stream format.");
+        }
+    }
+
+    private static String explain(PlaybackException e) {
+        if (e == null) return "The stream stopped.";
+        switch (e.errorCode) {
+            case PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS:
+                return "The provider refused the stream (offline, or your connection limit is reached).";
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED:
+            case PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT:
+                return "Could not reach the stream server.";
+            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED:
+            case PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED:
+            case PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED:
+                return "The stream format could not be read.";
+            case PlaybackException.ERROR_CODE_DECODER_INIT_FAILED:
+            case PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED:
+            case PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES:
+                return "This device cannot decode the channel's video/audio format.";
+            default:
+                return e.getErrorCodeName().replace("ERROR_CODE_", "").replace('_', ' ').toLowerCase(Locale.ROOT);
+        }
+    }
+
+    private void releasePlayer() {
+        if (IpadServer.tvYield == yieldToIpad) {
+            IpadServer.tvYield = null;
+            IpadServer.tvOn = null;
+        }
+        if (player != null) {
+            pv.setPlayer(null);
+            player.release();
+            player = null;
+        }
+    }
+
+    private void togglePause() {
+        if (player == null || cur == null) return;
+        if (player.isPlaying()) {
+            player.pause();
+            showStatus("❚❚  Paused");
+        } else {
+            hideStatus();
+            prepare(cur);
+        }
+    }
+
+    private List<Channel> zapList() {
+        List<Channel> l = repo.group(curGroup);
+        if (l.isEmpty() || (cur != null && indexOf(l, cur) < 0)) l = repo.channels;
+        return l;
+    }
+
+    /** Watched lately, the latest first, without the one that is on. */
+    private List<Channel> recentChannels() {
+        ArrayList<Channel> l = new ArrayList<>();
+        if (prev != null && cur != null && !prev.id.equals(cur.id) && repo.byId(prev.id) != null) l.add(repo.byId(prev.id));
+        for (Channel c : repo.group(Repo.G_RECENT)) if ((cur == null || !c.id.equals(cur.id)) && indexOf(l, c) < 0) l.add(c);
+        return l;
+    }
+
+    private void lastChannel() {
+        List<Channel> l = recentChannels();
+        if (l.isEmpty()) note("No earlier channel yet", false);
+        else play(l.get(0));
+    }
+
+    private void showRecent() {
+        List<Channel> l = recentChannels();
+        if (l.isEmpty()) {
+            note("No earlier channels yet", false);
+            return;
+        }
+        hideBannerNow();
+        hidePanel();
+        hideMenu();
+        recent.show(l);
+    }
+
+    private void zap(int dir) {
+        List<Channel> l = zapList();
+        int n = l.size();
+        if (n == 0) return;
+        int i = indexOf(l, cur);
+        play(l.get(i < 0 ? 0 : ((i + dir) % n + n) % n));
+    }
+
+    private static int indexOf(List<Channel> l, Channel c) {
+        if (c == null) return -1;
+        for (int i = 0; i < l.size(); i++) if (l.get(i).id.equals(c.id)) return i;
+        return -1;
+    }
+
+    // ------------------------------------------------------------------ keys
+
+    private static boolean vis(View v) {
+        return v.getVisibility() == View.VISIBLE;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_VOLUME_MUTE
+                || k == KeyEvent.KEYCODE_HOME || k == KeyEvent.KEYCODE_POWER) {
+            return super.dispatchKeyEvent(e);
+        }
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        boolean first = down && e.getRepeatCount() == 0;
+
+        // A key whose press opened an overlay must not have its release "click" the row that just got focus.
+        if (first) {
+            swallowUp = -1;
+        } else if (k == swallowUp) {
+            if (!down) swallowUp = -1;
+            return true;
+        }
+
+        if (recent.showing()) {
+            if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD || k == KeyEvent.KEYCODE_MENU) {
+                if (first) recent.hide();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_MEDIA_REWIND) {
+                if (first) {
+                    recent.hide();
+                    lastChannel();
+                }
+                return true;
+            }
+            recent.bump();
+            if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) return true;
+            return super.dispatchKeyEvent(e);
+        }
+        if (vis(guide)) {
+            if (k == KeyEvent.KEYCODE_BACK) {
+                if (first) hideGuide();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_MENU) {
+                if (first) {
+                    hideGuide();
+                    showMenu();
+                }
+                return true;
+            }
+            return super.dispatchKeyEvent(e);
+        }
+        if (vis(menu)) {
+            if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_MENU) {
+                if (first) hideMenu();
+                return true;
+            }
+            return super.dispatchKeyEvent(e);
+        }
+        if (vis(panel)) {
+            if (k == KeyEvent.KEYCODE_BACK) {
+                if (first) hidePanel();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_MENU) {
+                if (first) toggleFav(focused);
+                return true;
+            }
+            bumpPanel();
+            return super.dispatchKeyEvent(e);
+        }
+
+        if (!down) return true;
+        if (first) swallowUp = k;
+        if (yielded && cur != null && (k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER || k == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
+            hideStatus();
+            prepare(cur);
+            return true;
+        }
+        switch (k) {
+            case KeyEvent.KEYCODE_DPAD_UP:
+            case KeyEvent.KEYCODE_CHANNEL_UP:
+            case KeyEvent.KEYCODE_MEDIA_NEXT:
+                if (first) zap(1);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_DOWN:
+            case KeyEvent.KEYCODE_CHANNEL_DOWN:
+            case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                if (first) zap(-1);
+                return true;
+            case KeyEvent.KEYCODE_DPAD_CENTER:
+            case KeyEvent.KEYCODE_ENTER:
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+            case KeyEvent.KEYCODE_DPAD_LEFT:
+                if (first) showPanel();
+                return true;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_GUIDE:
+                if (first) showGuide();
+                return true;
+            case KeyEvent.KEYCODE_MENU:
+                if (first) showMenu();
+                return true;
+            case KeyEvent.KEYCODE_INFO:
+                if (first) showBanner();
+                return true;
+            case KeyEvent.KEYCODE_LAST_CHANNEL:
+                if (first) lastChannel();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                if (first) lastChannel();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                if (first) showRecent();
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (first) togglePause();
+                return true;
+            case KeyEvent.KEYCODE_BACK:
+                if (first) {
+                    long now = System.currentTimeMillis();
+                    if (vis(banner)) hideBannerNow();
+                    else if (now - backAt < 2500) finish();
+                    else {
+                        backAt = now;
+                        note("Press BACK again to exit", false);
+                    }
+                }
+                return true;
+            default:
+                if (k >= KeyEvent.KEYCODE_0 && k <= KeyEvent.KEYCODE_9) {
+                    if (first) digit(k - KeyEvent.KEYCODE_0);
+                    return true;
+                }
+                return super.dispatchKeyEvent(e);
+        }
+    }
+
+    private void digit(int dg) {
+        if (digits.length() >= 5) digits.setLength(0);
+        digits.append(dg);
+        numEntry.setText(digits);
+        numEntry.setVisibility(View.VISIBLE);
+        h.removeCallbacks(tuneDigits);
+        h.postDelayed(tuneDigits, 1800);
+    }
+
+    private void tuneDigits() {
+        numEntry.setVisibility(View.GONE);
+        try {
+            int n = Integer.parseInt(digits.toString());
+            for (Channel c : repo.channels) {
+                if (c.number == n) {
+                    play(c);
+                    break;
+                }
+            }
+        } catch (Exception ignored) {
+            // empty or too long: ignore
+        }
+        digits.setLength(0);
+    }
+
+    // ------------------------------------------------------------------ status / notes / banner
+
+    private void showStatus(String s) {
+        status.setTag(null);
+        status.setText(s);
+        status.setVisibility(View.VISIBLE);
+    }
+
+    /** A status that playback recovering should clear by itself. */
+    private void showRetryStatus(String s) {
+        showStatus(s);
+        status.setTag("retry");
+    }
+
+    private void hideStatus() {
+        status.setVisibility(View.GONE);
+        status.setTag(null);
+    }
+
+    private void note(String s, boolean error) {
+        note.setText(s);
+        note.setTextColor(error ? 0xFFFF8A80 : 0xFFE6EBF2);
+        note.setVisibility(View.VISIBLE);
+        h.removeCallbacks(hideNote);
+        h.postDelayed(hideNote, error ? 8000 : 3500);
+    }
+
+    private void showBanner() {
+        if (cur == null || vis(panel) || vis(guide) || vis(menu) || recent.showing()) return;
+        fillBanner();
+        banner.setVisibility(View.VISIBLE);
+        h.removeCallbacks(hideBanner);
+        h.postDelayed(hideBanner, 5000);
+    }
+
+    private void hideBannerNow() {
+        h.removeCallbacks(hideBanner);
+        banner.setVisibility(View.GONE);
+    }
+
+    private void fillBanner() {
+        if (cur == null) return;
+        long now = System.currentTimeMillis();
+        bName.setText(cur.number + "   " + cur.name + provLabel(cur));
+        loadLogo(bLogo, cur.logo);
+        Programme p = repo.epg.now(cur, now), nx = repo.epg.next(cur, now);
+        if (p != null) {
+            bNow.setText(Fmt.range(this, p.start, p.stop) + "    " + p.title);
+            bProg.setVisibility(View.VISIBLE);
+            bProg.setProgress(progress(p, now));
+        } else {
+            bNow.setText("No programme information");
+            bProg.setVisibility(View.INVISIBLE);
+        }
+        bNext.setText(nx != null ? "Next   " + Fmt.hm(this, nx.start) + "    " + nx.title : "");
+        bClock.setText(Fmt.hm(this, now));
+    }
+
+    /** In the combined view: whose channel it is. */
+    private String provLabel(Channel c) {
+        return repo.combined() ? "   ·   " + Providers.name(this, c.prov) : "";
+    }
+
+    private static int progress(Programme p, long now) {
+        return (int) Math.max(0, Math.min(1000, (now - p.start) * 1000 / Math.max(1, p.stop - p.start)));
+    }
+
+    private void loadLogo(ImageView iv, String url) {
+        if (url == null || url.isEmpty()) {
+            Glide.with(this).clear(iv);
+            iv.setImageDrawable(null);
+        } else {
+            Glide.with(this).load(url).fitCenter().into(iv);
+        }
+    }
+
+    private void refreshTimes() {
+        if (vis(banner)) fillBanner();
+        if (vis(panel)) {
+            ca.notifyItemRangeChanged(0, ca.getItemCount(), "dyn");
+            if (focused != null) updateDetails(focused);
+        }
+        if (vis(guide)) grid.invalidate();
+    }
+
+    // ------------------------------------------------------------------ channel list panel
+
+    static final String G_MOVIES = "🎬  Movies", G_SERIES = "📺  Series", G_STREAM = "▶  Streaming apps & search";
+
+    private static boolean isLibrary(String g) {
+        return G_MOVIES.equals(g) || G_SERIES.equals(g) || G_STREAM.equals(g);
+    }
+
+    private List<String> buildGroupList() {
+        List<String> l = new ArrayList<>(repo.groupNames());
+        l.add(0, G_STREAM);
+        if (Vod.supported(this)) {
+            l.add(0, G_SERIES);
+            l.add(0, G_MOVIES);
+        }
+        return l;
+    }
+
+    private void openStreaming() {
+        startActivity(new Intent(this, StreamingActivity.class));
+    }
+
+    private void openLibrary(boolean series) {
+        if (!Vod.supported(this)) {
+            note("Movies & Series need an Xtream Codes login (Settings)", true);
+            return;
+        }
+        startActivity(new Intent(this, LibraryActivity.class).putExtra(LibraryActivity.EXTRA_SERIES, series));
+    }
+
+    private void showPanel() {
+        hideBannerNow();
+        hideMenu();
+        groupList = buildGroupList();
+        if (!groupList.contains(curGroup)) curGroup = Repo.G_ALL;
+        ga.notifyDataSetChanged();
+        panel.setVisibility(View.VISIBLE);
+        setGroup(curGroup, true);
+        if (panelList.isEmpty()) focusPos(groupsRv, groupList.indexOf(curGroup));
+        bumpPanel();
+    }
+
+    private void hidePanel() {
+        h.removeCallbacks(hidePanelR);
+        h.removeCallbacks(applyGroup);
+        panel.setVisibility(View.GONE);
+    }
+
+    private void bumpPanel() {
+        h.removeCallbacks(hidePanelR);
+        h.postDelayed(hidePanelR, 30_000);
+    }
+
+    private void setGroup(String g, boolean focusChannels) {
+        curGroup = g;
+        sp.edit().putString(Prefs.GROUP, g).apply();
+        panelList = new ArrayList<>(repo.group(g));
+        ca.notifyDataSetChanged();
+        if (panelList.isEmpty()) {
+            groupTitle.setText(Repo.G_FAV.equals(g) ? "No favorites yet – press ☰ on a channel to add it" : g + " is empty");
+            details.setVisibility(View.INVISIBLE);
+        } else {
+            groupTitle.setText(g + "   ·   " + panelList.size());
+        }
+        ga.notifyItemRangeChanged(0, groupList.size(), "sel");
+        int i = indexOf(panelList, cur);
+        if (focusChannels && !panelList.isEmpty()) focusPos(channelsRv, Math.max(0, i));
+        else if (!panelList.isEmpty()) ((LinearLayoutManager) channelsRv.getLayoutManager()).scrollToPositionWithOffset(Math.max(0, i), dp(120));
+    }
+
+    private void openGroup(String g) {
+        h.removeCallbacks(applyGroup);
+        if (g == null) return;
+        if (G_STREAM.equals(g)) {
+            openStreaming();
+            return;
+        }
+        if (isLibrary(g)) {
+            openLibrary(G_SERIES.equals(g));
+            return;
+        }
+        if (!g.equals(curGroup) || panelList.isEmpty()) setGroup(g, true);
+        else if (!panelList.isEmpty()) focusPos(channelsRv, Math.max(0, indexOf(panelList, cur)));
+    }
+
+    private void focusPos(RecyclerView rv, int pos) {
+        RecyclerView.Adapter<?> ad = rv.getAdapter();
+        if (ad == null || pos < 0 || pos >= ad.getItemCount()) return;
+        LinearLayoutManager lm = (LinearLayoutManager) rv.getLayoutManager();
+        lm.scrollToPositionWithOffset(pos, Math.max(0, rv.getHeight() / 2 - dp(40)));
+        focusWhenLaidOut(rv, pos, 8);
+    }
+
+    /** After a scroll or data change the row exists only after the next layout pass; retry briefly. */
+    private void focusWhenLaidOut(RecyclerView rv, int pos, int tries) {
+        rv.postDelayed(() -> {
+            RecyclerView.ViewHolder vh = rv.isComputingLayout() || rv.hasPendingAdapterUpdates()
+                    ? null : rv.findViewHolderForAdapterPosition(pos);
+            if (vh != null && vh.itemView.isAttachedToWindow()) vh.itemView.requestFocus();
+            else if (tries > 0) focusWhenLaidOut(rv, pos, tries - 1);
+        }, 40);
+    }
+
+    private void onChannelFocused(Channel c) {
+        focused = c;
+        bumpPanel();
+        updateDetails(c);
+    }
+
+    private void updateDetails(Channel c) {
+        long now = System.currentTimeMillis();
+        Programme p = repo.epg.now(c, now), nx = repo.epg.next(c, now);
+        details.setVisibility(View.VISIBLE);
+        if (p != null) {
+            dTitle.setText(p.title);
+            dTime.setText(Fmt.range(this, p.start, p.stop) + "   ·   " + Math.max(1, (p.stop - now) / 60000) + " min left" + provLabel(c));
+            dDesc.setText(p.desc);
+            dDesc.setVisibility(p.desc.isEmpty() ? View.GONE : View.VISIBLE);
+        } else {
+            dTitle.setText(c.name);
+            dTime.setText("No programme information" + provLabel(c));
+            dDesc.setVisibility(View.GONE);
+        }
+        dNext.setText(nx != null ? "Next   " + Fmt.hm(this, nx.start) + "   " + nx.title : "");
+        dNext.setVisibility(nx != null ? View.VISIBLE : View.GONE);
+    }
+
+    private void toggleFav(Channel c) {
+        if (c == null) return;
+        boolean added = repo.toggleFav(c.id);
+        note(added ? "★  " + c.name + " added to Favorites" : c.name + " removed from Favorites", false);
+        if (!vis(panel)) return;
+        if (Repo.G_FAV.equals(curGroup)) {
+            int i = indexOf(panelList, c);
+            setGroup(curGroup, false);
+            if (!panelList.isEmpty()) focusPos(channelsRv, Math.min(Math.max(i, 0), panelList.size() - 1));
+            else focusPos(groupsRv, groupList.indexOf(curGroup));
+        } else {
+            ca.notifyItemRangeChanged(0, ca.getItemCount(), "dyn");
+        }
+        ga.notifyItemRangeChanged(0, groupList.size(), "count");
+    }
+
+    private final class GroupAdapter extends RecyclerView.Adapter<GroupAdapter.VH> {
+        final class VH extends RecyclerView.ViewHolder {
+            final TextView name, count;
+            String g;
+
+            VH(View v) {
+                super(v);
+                name = v.findViewById(R.id.g_name);
+                count = v.findViewById(R.id.g_count);
+            }
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            View v = getLayoutInflater().inflate(R.layout.item_group, parent, false);
+            VH vh = new VH(v);
+            v.setOnFocusChangeListener((x, has) -> {
+                // Only browse groups when the user moved here with the D-pad; Android's automatic
+                // focus when the panel opens must not switch the channel list.
+                if (has && vh.g != null && SystemClock.uptimeMillis() - groupKeyAt < 1000) {
+                    bumpPanel();
+                    pendingGroup = vh.g;
+                    h.removeCallbacks(applyGroup);
+                    h.postDelayed(applyGroup, 300);
+                }
+            });
+            v.setOnClickListener(x -> openGroup(vh.g));
+            v.setOnKeyListener((x, k, e) -> {
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+                groupKeyAt = SystemClock.uptimeMillis();
+                int p = vh.getBindingAdapterPosition();
+                if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    openGroup(vh.g);
+                    return true;
+                }
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT) return true;
+                if (k == KeyEvent.KEYCODE_DPAD_UP && p == 0) {
+                    focusPos(groupsRv, getItemCount() - 1);
+                    return true;
+                }
+                if (k == KeyEvent.KEYCODE_DPAD_DOWN && p == getItemCount() - 1) {
+                    focusPos(groupsRv, 0);
+                    return true;
+                }
+                return false;
+            });
+            return vh;
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH vh, int pos) {
+            String g = groupList.get(pos);
+            vh.g = g;
+            vh.name.setText(g);
+            vh.count.setText(isLibrary(g) ? "›" : String.valueOf(repo.group(g).size()));
+            vh.itemView.setActivated(g.equals(curGroup));
+        }
+
+        @Override
+        public int getItemCount() {
+            return groupList.size();
+        }
+    }
+
+    private final class ChannelAdapter extends RecyclerView.Adapter<ChannelAdapter.VH> {
+        final class VH extends RecyclerView.ViewHolder {
+            final TextView num, name, now, star;
+            final ImageView logo;
+            final ProgressBar prog;
+            Channel c;
+
+            VH(View v) {
+                super(v);
+                num = v.findViewById(R.id.c_num);
+                name = v.findViewById(R.id.c_name);
+                now = v.findViewById(R.id.c_now);
+                star = v.findViewById(R.id.c_star);
+                logo = v.findViewById(R.id.c_logo);
+                prog = v.findViewById(R.id.c_prog);
+            }
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            View v = getLayoutInflater().inflate(R.layout.item_channel, parent, false);
+            VH vh = new VH(v);
+            v.setOnFocusChangeListener((x, has) -> {
+                if (has && vh.c != null) onChannelFocused(vh.c);
+            });
+            v.setOnClickListener(x -> {
+                if (vh.c == null) return;
+                if (cur != null && cur.id.equals(vh.c.id)) hidePanel();
+                else play(vh.c);
+            });
+            v.setOnLongClickListener(x -> {
+                toggleFav(vh.c);
+                return true;
+            });
+            v.setOnKeyListener((x, k, e) -> {
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+                int p = vh.getBindingAdapterPosition();
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    focusPos(groupsRv, groupList.indexOf(curGroup));
+                    return true;
+                }
+                if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    hidePanel();
+                    showGuide(vh.c);
+                    return true;
+                }
+                if (k == KeyEvent.KEYCODE_DPAD_UP && p == 0) {
+                    focusPos(channelsRv, getItemCount() - 1);
+                    return true;
+                }
+                if (k == KeyEvent.KEYCODE_DPAD_DOWN && p == getItemCount() - 1) {
+                    focusPos(channelsRv, 0);
+                    return true;
+                }
+                return false;
+            });
+            return vh;
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH vh, int pos) {
+            bind(vh, pos, true);
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH vh, int pos, @NonNull List<Object> payloads) {
+            bind(vh, pos, payloads.isEmpty());
+        }
+
+        private void bind(VH vh, int pos, boolean full) {
+            Channel c = panelList.get(pos);
+            if (full || vh.c != c) {
+                vh.num.setText(String.valueOf(c.number));
+                vh.name.setText(c.archiveDays > 0 ? c.name + "   ↺" : c.name);
+                loadLogo(vh.logo, c.logo);
+            }
+            vh.c = c;
+            long now = System.currentTimeMillis();
+            Programme p = repo.epg.now(c, now);
+            if (p != null) {
+                vh.now.setText(p.title);
+                vh.now.setVisibility(View.VISIBLE);
+                vh.prog.setVisibility(View.VISIBLE);
+                vh.prog.setProgress(progress(p, now));
+            } else {
+                vh.now.setVisibility(View.GONE);
+                vh.prog.setVisibility(View.GONE);
+            }
+            vh.star.setVisibility(repo.isFav(c.id) ? View.VISIBLE : View.GONE);
+            vh.itemView.setActivated(cur != null && cur.id.equals(c.id));
+        }
+
+        @Override
+        public int getItemCount() {
+            return panelList.size();
+        }
+    }
+
+    // ------------------------------------------------------------------ TV guide
+
+    private void showGuide() {
+        showGuide(cur);
+    }
+
+    /** Opens the guide on the current group with {@code focus} highlighted. */
+    private void showGuide(Channel focus) {
+        hidePanel();
+        hideBannerNow();
+        hideMenu();
+        List<Channel> l = repo.group(curGroup);
+        if (l.isEmpty() || indexOf(l, focus) < 0) l = zapList();
+        if (l.isEmpty()) return;
+        guide.setVisibility(View.VISIBLE);
+        // See-through guide: the picture stays full size behind it.
+        setPreview(!Glass.on(this));
+        grid.setData(l, Math.max(0, indexOf(l, focus)));
+        grid.requestFocus();
+    }
+
+    private void hideGuide() {
+        guide.setVisibility(View.GONE);
+        setPreview(false);
+    }
+
+    private void setPreview(boolean small) {
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) pv.getLayoutParams();
+        if (small) {
+            lp.width = dp(412);
+            lp.height = dp(232);
+            lp.gravity = Gravity.TOP | Gravity.END;
+        } else {
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+            lp.gravity = Gravity.NO_GRAVITY;
+        }
+        pv.setLayoutParams(lp);
+    }
+
+    /** Catch-up: play a past programme from the provider's recording. */
+    private void replay(Channel c, Programme p) {
+        long now = System.currentTimeMillis();
+        if (p == null) {
+            note("No programme information for that time", false);
+            return;
+        }
+        if (c.archiveDays <= 0 || c.streamId.isEmpty() || !Vod.supported(this, c.prov)) {
+            note(c.name + " has no recordings to replay", false);
+            return;
+        }
+        if (p.start < now - c.archiveDays * 24L * 3_600_000L) {
+            note("Too old – " + c.name + " keeps recordings for " + c.archiveDays + (c.archiveDays == 1 ? " day" : " days"), false);
+            return;
+        }
+        String title = "↺  " + c.name + "  ·  " + p.title + "  ·  " + Fmt.day(p.start);
+        startActivity(new Intent(this, ReplayActivity.class)
+                .putExtra(ReplayActivity.EXTRA_CHANNEL, c.id)
+                .putExtra(ReplayActivity.EXTRA_START, p.start)
+                .putExtra(ReplayActivity.EXTRA_END, p.stop)
+                .putExtra(ReplayActivity.EXTRA_TITLE, title));
+    }
+
+    private void showGuideInfo(Channel c, Programme p, long s, long e) {
+        long now = System.currentTimeMillis();
+        gChannel.setText(c.number + "   " + c.name + (Repo.G_ALL.equals(curGroup) ? "" : "   ·   " + curGroup));
+        gTitle.setText(p != null ? p.title : "No programme information");
+        String when = Fmt.day(s) + "   " + Fmt.range(this, s, e);
+        if (s <= now && e > now) when += "   ·   on now";
+        else if (e <= now && c.archiveDays > 0 && s >= now - c.archiveDays * 24L * 3_600_000L) when += "   ·   ↺ press OK to replay";
+        else if (s > now) when += Recorder.find(this, c.id, s) != null ? "   ·   ● will be recorded (OK to cancel)" : "   ·   press OK to record";
+        gTime.setText(when);
+        gDesc.setText(p != null ? p.desc : "");
+    }
+
+    // ------------------------------------------------------------------ menu
+
+    private void showMenu() {
+        hideBannerNow();
+        hidePanel();
+        menuList.removeAllViews();
+        List<Channel> rc = recentChannels();
+        if (!rc.isEmpty()) {
+            addMenu("↩  Last channel: " + rc.get(0).name, this::lastChannel);
+            addMenu("Recent channels", this::showRecent);
+        }
+        addMenu("TV Guide", this::showGuide);
+        addMenu("Channel list", this::showPanel);
+        if (Vod.supported(this)) {
+            addMenu("Movies", () -> openLibrary(false));
+            addMenu("Series", () -> openLibrary(true));
+        }
+        addMenu("Streaming apps & search", this::openStreaming);
+        Recorder.Rec rec = RecordService.active();
+        if (rec != null) addMenu("■  Stop recording " + rec.channelName, () -> {
+            Recorder.cancel(this, rec.id);
+            note("Stopping the recording – what was recorded is kept in Recordings", false);
+        });
+        else if (cur != null) addMenu("●  Record now: " + cur.name, this::recordNow);
+        int n = Recorder.list(this).size();
+        addMenu("Recordings" + (n > 0 ? "  (" + n + ")" : ""), () -> startActivity(new Intent(this, RecordingsActivity.class)));
+        addMenu("Multi-view (split / PiP)", () -> startActivityForResult(
+                new Intent(this, MultiViewActivity.class)
+                        .putExtra(MultiViewActivity.EXTRA_CHANNEL, cur == null ? null : cur.id)
+                        .putExtra(MultiViewActivity.EXTRA_GROUP, curGroup), REQ_MULTIVIEW));
+        final Channel c = cur;
+        if (c != null) addMenu(repo.isFav(c.id) ? "Remove " + c.name + " from Favorites" : "Add " + c.name + " to Favorites", () -> toggleFav(c));
+        if (c != null) addMenu("Picture size: " + PictureSize.name(PictureSize.get(this, c.id)), () -> {
+            int m = PictureSize.cycle(this, c.id);
+            pv.setResizeMode(PictureSize.resizeMode(m));
+            note("Picture size for " + c.name + ": " + PictureSize.name(m) + "   (☰ again to change)", false);
+        });
+        addMenu("Reload channels & guide", () -> {
+            note("Reloading…", false);
+            repo.reload();
+        });
+        int np = Providers.count(this);
+        addMenu("Provider: " + Providers.activeName(this) + (np > 1 ? "   (" + np + " saved)" : "") + "   ›", this::showProviderMenu);
+        addMenu("Skin: " + Skin.current(this).name + "   ›", this::showSkinMenu);
+        addMenu("See-through menus: " + Glass.NAMES[Glass.level(this)] + "   ›", this::showGlassMenu);
+        addMenu("Smooth motion: " + (RefreshRate.on(this) ? "on  (TV at " + Math.round(RefreshRate.now(this)) + " Hz)" : "off"), () -> {
+            boolean on = !RefreshRate.on(this);
+            RefreshRate.set(this, on);
+            note(on ? "Smooth motion on – the screen may go black for a second when the TV switches" : "Smooth motion off", false);
+            if (cur != null && started) {
+                releasePlayer();  // a new player measures afresh
+                prepare(cur);
+            }
+        });
+        addMenu("iPad & phone" + (IpadServer.enabled(this) ? ": on" : "") + "   ›", this::showIpadMenu);
+        if (repo.combined()) addMenu("Settings   ›", this::showSettingsMenu);
+        else addMenu("Settings", () -> openSettings(Providers.active(this)));
+        addMenu("Exit", this::finish);
+        openMenu(0);
+    }
+
+    private void openMenu(int focus) {
+        TextView acct = findViewById(R.id.menu_account);
+        String a = sp.getString(Prefs.ACCOUNT, "");
+        if (repo.combined()) {
+            StringBuilder sb = new StringBuilder();
+            for (String id : Providers.activeIds(this)) {
+                String x = Providers.prefs(this, id).getString(Prefs.ACCOUNT, "");
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(Providers.name(this, id)).append(x.isEmpty() ? "" : "  ·  " + x);
+            }
+            a = sb.toString();
+        } else if (Providers.count(this) > 1) a = Providers.activeName(this) + (a.isEmpty() ? "" : "  ·  " + a);
+        acct.setText(a);
+        acct.setVisibility(a.isEmpty() ? View.GONE : View.VISIBLE);
+        menu.setVisibility(View.VISIBLE);
+        View v = menuList.getChildAt(Math.max(0, Math.min(focus, menuList.getChildCount() - 1)));
+        if (v != null) v.requestFocus();
+    }
+
+    // ------------------------------------------------------------------ providers
+
+    private void showProviderMenu() {
+        hideBannerNow();
+        hidePanel();
+        menuList.removeAllViews();
+        String act = Providers.active(this);
+        int focus = 0, i = 0;
+        if (Providers.count(this) > 1) {
+            boolean all = Providers.combined(this);
+            i++;
+            addMenu((all ? "✓   " : "       ") + "All together (one list)", () -> {
+                if (!all) switchProvider(Providers.ALL, "all providers together");
+            });
+        }
+        for (Providers.P p : Providers.list(this)) {
+            boolean on = p.id.equals(act);
+            if (on) focus = i;
+            i++;
+            addMenu((on ? "✓   " : "       ") + p.name, () -> {
+                if (!on) switchProvider(p.id, p.name);
+            });
+        }
+        addMenu("＋   Add another provider", this::addProvider);
+        if (Providers.count(this) > 1 && !Providers.combined(this)) addMenu("✗   Remove " + Providers.activeName(this) + "…", this::confirmRemoveProvider);
+        addMenu("‹   Back", this::showMenu);
+        openMenu(focus);
+    }
+
+    private void switchProvider(String id, String name) {
+        h.removeCallbacksAndMessages(null);
+        releasePlayer();
+        // Keep the channel that is on, where the new view has it too.
+        if (cur != null && (Providers.ALL.equals(id) || id.equals(cur.prov))) {
+            Providers.prefs(this, id).edit().putString(Prefs.LAST, cur.id).apply();
+        }
+        Providers.setActive(this, id);
+        repo.switchProvider();
+        Toast.makeText(this, "Switching to " + name + "…", Toast.LENGTH_SHORT).show();
+        recreate();
+    }
+
+    private void openSettings(String provider) {
+        startActivity(new Intent(this, SetupActivity.class).putExtra(SetupActivity.EXTRA_PROVIDER, provider)
+                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+    }
+
+    /** Combined view: whose settings? */
+    private void showSettingsMenu() {
+        menuList.removeAllViews();
+        for (String id : Providers.activeIds(this)) addMenu("Settings of " + Providers.name(this, id), () -> openSettings(id));
+        addMenu("‹   Back", this::showMenu);
+        openMenu(0);
+    }
+
+    private void addProvider() {
+        h.removeCallbacksAndMessages(null);
+        releasePlayer();
+        Providers.add(this);
+        repo.switchProvider();
+        // The fresh screen sees an empty login and opens Settings (and the phone setup page).
+        recreate();
+    }
+
+    private void confirmRemoveProvider() {
+        String name = Providers.activeName(this);
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Remove " + name + "?")
+                .setMessage("Its login, favorites and channel list are deleted from this TV. Your other providers stay.")
+                .setPositiveButton("Remove", (d, w) -> {
+                    h.removeCallbacksAndMessages(null);
+                    releasePlayer();
+                    Providers.remove(this, Providers.active(this));
+                    repo.switchProvider();
+                    recreate();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // ------------------------------------------------------------------ skins
+
+    private void showSkinMenu() {
+        hideBannerNow();
+        hidePanel();
+        menuList.removeAllViews();
+        Skin cur = Skin.current(this);
+        int focus = 0;
+        for (int i = 0; i < Skin.ALL.length; i++) {
+            Skin s = Skin.ALL[i];
+            boolean on = s == cur;
+            if (on) focus = i;
+            addMenu((on ? "✓   " : "       ") + s.name + "   ·   " + s.blurb, () -> {
+                if (on) return;
+                Skin.set(this, s);
+                // Reopen this screen in the new colors; the channel keeps playing from where it was.
+                recreate();
+            });
+        }
+        addMenu("‹   Back", this::showMenu);
+        openMenu(focus);
+    }
+
+    /** Watching in Safari on an iPad or phone: on/off, the address and the pairing PIN. */
+    private void showIpadMenu() {
+        hideBannerNow();
+        hidePanel();
+        menuList.removeAllViews();
+        if (!IpadServer.enabled(this)) {
+            addMenu("Turn on", () -> {
+                IpadServer.enable(this, true);
+                showIpadMenu();
+            });
+        } else {
+            String ip = SetupServer.ip();
+            addMenu("Safari:  " + (ip == null ? "(no network)" : ip + ":" + IpadServer.PORT), this::showIpadMenu);
+            addMenu("PIN:  " + IpadServer.openPairing() + "   (10 min)", this::showIpadMenu);
+            int n = IpadServer.paired(this);
+            if (n > 0) addMenu("Forget paired devices  (" + n + ")", () -> {
+                IpadServer.forgetDevices(this);
+                showIpadMenu();
+            });
+            addMenu("Turn off", () -> {
+                IpadServer.enable(this, false);
+                showIpadMenu();
+            });
+        }
+        addMenu("‹   Back", this::showMenu);
+        openMenu(0);
+    }
+
+    private void showGlassMenu() {
+        hideBannerNow();
+        hidePanel();
+        menuList.removeAllViews();
+        int cur = Glass.level(this);
+        for (int i = 0; i < Glass.NAMES.length; i++) {
+            int l = i;
+            addMenu((i == cur ? "✓   " : "       ") + Glass.NAMES[i], () -> {
+                Glass.set(this, l);
+                applyGlass();
+                showGlassMenu();  // stays open, so the change can be seen and compared
+            });
+        }
+        addMenu("‹   Back", this::showMenu);
+        openMenu(cur);
+    }
+
+    /** Backgrounds of everything that opens over the live picture. */
+    private void applyGlass() {
+        int bg = Glass.panel(this);
+        menu.setBackgroundColor(bg);
+        findViewById(R.id.panel_groups).setBackgroundColor(bg);
+        findViewById(R.id.panel_channels).setBackgroundColor(bg);
+        findViewById(R.id.guide_info).setBackgroundColor(bg);
+        grid.setBackgroundColor(bg);
+        grid.skin();
+        if (Glass.on(this)) panel.setBackground(null);
+        else panel.setBackgroundResource(R.drawable.panel_bg);
+        android.graphics.drawable.GradientDrawable card = new android.graphics.drawable.GradientDrawable();
+        card.setColor(Glass.card(this));
+        card.setCornerRadius(dp(16));
+        card.setStroke(dp(1), 0x22FFFFFF);
+        details.setBackground(card);
+    }
+
+    private static final int REQ_MULTIVIEW = 7;
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == REQ_MULTIVIEW && res == RESULT_OK && data != null) {
+            Channel c = repo.byId(data.getStringExtra(MultiViewActivity.RESULT_CHANNEL));
+            if (c != null && (cur == null || !c.id.equals(cur.id))) play(c);
+        }
+    }
+
+    private void addMenu(String label, Runnable r) {
+        TextView tv = (TextView) getLayoutInflater().inflate(R.layout.item_menu, menuList, false);
+        tv.setText(label);
+        tv.setOnClickListener(v -> {
+            hideMenu();
+            r.run();
+        });
+        menuList.addView(tv);
+    }
+
+    private void hideMenu() {
+        menu.setVisibility(View.GONE);
+    }
+
+    private int dp(float v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+}

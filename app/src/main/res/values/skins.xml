@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One palette per skin. -->
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/sk_bg_glass</item>
+        <item name="skBgDrawable">@drawable/sk_bg_glass</item>
+        <item name="android:textColor">#E6EBF2</item>
+        <item name="android:colorAccent">#3D8BFF</item>
+        <item name="skBg">#0B0F17</item>
+        <item name="skSurface">#121826</item>
+        <item name="skSurface2">#1E2738</item>
+        <item name="skField">#151C2B</item>
+        <item name="skStroke">#2A3448</item>
+        <item name="skSelected">#2B4A80</item>
+        <item name="skAccent">#3D8BFF</item>
+        <item name="skAccentDim">#2E3D5C</item>
+        <item name="skAccentLight">#8FB8FF</item>
+        <item name="skSub">#9AA4B2</item>
+        <item name="skOverlay">#F20B0F17</item>
+        <item name="skScrim">#CC0B0F17</item>
+        <item name="skFade">#000B0F17</item>
+        <item name="skPanelFade">#B30B0F17</item>
+        <item name="skCard">#E6121826</item>
+        <item name="skGlow">#1F3D8BFF</item>
+    </style>
+    <style name="Skin.Frost" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/sk_bg_frost</item>
+        <item name="skBgDrawable">@drawable/sk_bg_frost</item>
+        <item name="android:colorAccent">#4FC3F7</item>
+        <item name="skBg">#0A1016</item>
+        <item name="skSurface">#111B24</item>
+        <item name="skSurface2">#1C2A36</item>
+        <item name="skField">#13202B</item>
+        <item name="skStroke">#284050</item>
+        <item name="skSelected">#1F5670</item>
+        <item name="skAccent">#1786BD</item>
+        <item name="skAccentDim">#1E4A5E</item>
+        <item name="skAccentLight">#A6E3FF</item>
+        <item name="skSub">#9DB0BE</item>
+        <item name="skOverlay">#DC0A1016</item>
+        <item name="skScrim">#C40A1016</item>
+        <item name="skFade">#000A1016</item>
+        <item name="skPanelFade">#A80A1016</item>
+        <item name="skCard">#D8111B24</item>
+        <item name="skGlow">#264FC3F7</item>
+    </style>
+    <style name="Skin.Aurora" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/sk_bg_aurora</item>
+        <item name="skBgDrawable">@drawable/sk_bg_aurora</item>
+        <item name="android:colorAccent">#A77BFF</item>
+        <item name="skBg">#0D0A17</item>
+        <item name="skSurface">#17122A</item>
+        <item name="skSurface2">#251D40</item>
+        <item name="skField">#1A1530</item>
+        <item name="skStroke">#342A55</item>
+        <item name="skSelected">#4A3580</item>
+        <item name="skAccent">#7F52E0</item>
+        <item name="skAccentDim">#3A2C63</item>
+        <item name="skAccentLight">#CDB6FF</item>
+        <item name="skSub">#A69DBA</item>
+        <item name="skOverlay">#F20D0A17</item>
+        <item name="skScrim">#CC0D0A17</item>
+        <item name="skFade">#000D0A17</item>
+        <item name="skPanelFade">#B30D0A17</item>
+        <item name="skCard">#E617122A</item>
+        <item name="skGlow">#29A77BFF</item>
+    </style>
+    <style name="Skin.Emerald" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/sk_bg_emerald</item>
+        <item name="skBgDrawable">@drawable/sk_bg_emerald</item>
+        <item name="android:colorAccent">#20D49A</item>
+        <item name="skBg">#07110E</item>
+        <item name="skSurface">#0F1F1A</item>
+        <item name="skSurface2">#183129</item>
+        <item name="skField">#11241E</item>
+        <item name="skStroke">#24423A</item>
+        <item name="skSelected">#1E5A47</item>
+        <item name="skAccent">#0F8F66</item>
+        <item name="skAccentDim">#1D4A3B</item>
+        <item name="skAccentLight">#8CF0CF</item>
+        <item name="skSub">#93AFA6</item>
+        <item name="skOverlay">#F207110E</item>
+        <item name="skScrim">#CC07110E</item>
+        <item name="skFade">#0007110E</item>
+        <item name="skPanelFade">#B307110E</item>
+        <item name="skCard">#E60F1F1A</item>
+        <item name="skGlow">#2220D49A</item>
+    </style>
+    <style name="Skin.Sunset" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/sk_bg_sunset</item>
+        <item name="skBgDrawable">@drawable/sk_bg_sunset</item>
+        <item name="android:colorAccent">#FF7A45</item>
+        <item name="skBg">#120A08</item>
+        <item name="skSurface">#22140F</item>
+        <item name="skSurface2">#33201A</item>
+        <item name="skField">#281813</item>
+        <item name="skStroke">#4A2E24</item>
+        <item name="skSelected">#7A3A22</item>
+        <item name="skAccent">#D9541E</item>
+        <item name="skAccentDim">#5A2C1C</item>
+        <item name="skAccentLight">#FFB896</item>
+        <item name="skSub">#B8A39B</item>
+        <item name="skOverlay">#F2120A08</item>
+        <item name="skScrim">#CC120A08</item>
+        <item name="skFade">#00120A08</item>
+        <item name="skPanelFade">#B3120A08</item>
+        <item name="skCard">#E622140F</item>
+        <item name="skGlow">#24FF7A45</item>
+    </style>
+    <style name="Skin.Cinema" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/sk_bg_cinema</item>
+        <item name="skBgDrawable">@drawable/sk_bg_cinema</item>
+        <item name="android:colorAccent">#E50914</item>
+        <item name="skBg">#000000</item>
+        <item name="skSurface">#0E0E0E</item>
+        <item name="skSurface2">#1A1A1A</item>
+        <item name="skField">#121212</item>
+        <item name="skStroke">#2A2A2A</item>
+        <item name="skSelected">#5A1418</item>
+        <item name="skAccent">#E50914</item>
+        <item name="skAccentDim">#3B0D10</item>
+        <item name="skAccentLight">#FF8A8F</item>
+        <item name="skSub">#A0A0A0</item>
+        <item name="skOverlay">#F5000000</item>
+        <item name="skScrim">#CC000000</item>
+        <item name="skFade">#00000000</item>
+        <item name="skPanelFade">#B3000000</item>
+        <item name="skCard">#E60E0E0E</item>
+        <item name="skGlow">#1AE50914</item>
+    </style>
+    <style name="Skin.Graphite" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/sk_bg_graphite</item>
+        <item name="skBgDrawable">@drawable/sk_bg_graphite</item>
+        <item name="android:colorAccent">#E6B450</item>
+        <item name="skBg">#0E0E10</item>
+        <item name="skSurface">#1A1A1E</item>
+        <item name="skSurface2">#26262C</item>
+        <item name="skField">#1C1C21</item>
+        <item name="skStroke">#34343C</item>
+        <item name="skSelected">#5A4A22</item>
+        <item name="skAccent">#A87820</item>
+        <item name="skAccentDim">#4A3D1E</item>
+        <item name="skAccentLight">#F5D58E</item>
+        <item name="skSub">#A8A8B0</item>
+        <item name="skOverlay">#F20E0E10</item>
+        <item name="skScrim">#CC0E0E10</item>
+        <item name="skFade">#000E0E10</item>
+        <item name="skPanelFade">#B30E0E10</item>
+        <item name="skCard">#E61A1A1E</item>
+        <item name="skGlow">#1CE6B450</item>
+    </style>
+    <!-- Text of the see-through menus: a dark edge keeps it readable over a bright picture. -->
+    <style name="OverPicture">
+        <item name="android:shadowColor">#E6000000</item>
+        <item name="android:shadowDx">0</item>
+        <item name="android:shadowDy">1.5</item>
+        <item name="android:shadowRadius">5</item>
+    </style>
+</resources>
