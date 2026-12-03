@@ -85,8 +85,8 @@ public class DetailsActivity extends Activity {
         title.setText(item.name);
         meta.setText(item.rating.isEmpty() ? item.cat : "★ " + item.rating + "   ·   " + item.cat);
         if (!item.poster.isEmpty()) {
-            Glide.with(this).load(item.poster).centerCrop().into(poster);
-            Glide.with(this).load(item.poster).centerCrop().into(backdrop);
+            Poster.load(Glide.with(this), item.poster, Poster.LARGE, poster);
+            Poster.load(Glide.with(this), item.poster, Poster.LARGE, backdrop);
         }
         play.setOnClickListener(v -> playFromStart());
         resume.setOnClickListener(v -> playResume());
@@ -120,8 +120,8 @@ public class DetailsActivity extends Activity {
             String c = inf.cast.isEmpty() ? "" : "Cast: " + inf.cast;
             if (!inf.director.isEmpty()) c += (c.isEmpty() ? "" : "\n") + "Director: " + inf.director;
             cast.setText(c);
-            if (!inf.backdrop.isEmpty()) Glide.with(this).load(inf.backdrop).centerCrop().into(backdrop);
-            if (item.poster.isEmpty() && !inf.cover.isEmpty()) Glide.with(this).load(inf.cover).centerCrop().into(poster);
+            if (!inf.backdrop.isEmpty()) Poster.load(Glide.with(this), inf.backdrop, Poster.WIDE, backdrop);
+            if (item.poster.isEmpty() && !inf.cover.isEmpty()) Poster.load(Glide.with(this), inf.cover, Poster.LARGE, poster);
             if (item.series) setupSeasons();
         });
     }

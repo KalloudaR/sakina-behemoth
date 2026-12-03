@@ -21,6 +21,8 @@ public class EpgGridView extends View {
         void onPick(Channel c, Programme p, long start, long end);
 
         void onSelect(Channel c, Programme p, long start, long end);
+
+        void onMenu(Channel c, Programme p, long start, long end);
     }
 
     private static final long MIN = 60_000L, SLOT = 30 * MIN, WINDOW = 120 * MIN, HOUR = 60 * MIN;
@@ -164,6 +166,15 @@ public class EpgGridView extends View {
         if (selRow < topRow) topRow = selRow;
         if (selRow >= topRow + vis) topRow = selRow - vis + 1;
         topRow = Math.max(0, Math.min(topRow, Math.max(0, rows.size() - vis)));
+    }
+
+    List<Channel> list() {
+        return rows;
+    }
+
+    /** Hands the highlighted programme to the listener. */
+    void menuSel() {
+        if (cb != null && !rows.isEmpty()) cb.onMenu(rows.get(selRow), selProg, selStart, selEnd);
     }
 
     private void notifySel() {
@@ -325,7 +336,7 @@ public class EpgGridView extends View {
                     boolean sel = selR && selProg == p;
                     boolean airing = p.start <= now && p.stop > now;
                     String label = replayable(ch, p, now) ? "↺ " + p.title
-                            : p.stop > now && Recorder.find(getContext(), ch.id, p.start) != null ? "● " + p.title : p.title;
+                            : p.stop > now && Recorder.at(getContext(), ch.id, p.start, p.stop) != null ? "● " + p.title : p.title;
                     cell(c, y, s, e, gx, ppm, label, Fmt.range(getContext(), p.start, p.stop), sel, airing, p.start < viewStart);
                     cursor = Math.max(cursor, p.stop);
                 }
@@ -349,7 +360,8 @@ public class EpgGridView extends View {
             Channel ch = rows.get(ri);
             long now = System.currentTimeMillis();
             boolean rec = ch.archiveDays > 0 && e <= now && s >= now - ch.archiveDays * 24 * HOUR;
-            cell(c, y, s, e, gx, ppm, rec ? "↺ Replay" : "No information", rec ? Fmt.range(getContext(), s, e) : null, sel, false, false);
+            boolean set = e > now && Recorder.at(getContext(), ch.id, s, e) != null;
+            cell(c, y, s, e, gx, ppm, rec ? "↺ Replay" : set ? "● Recording set" : "No information", rec ? Fmt.range(getContext(), s, e) : null, sel, false, false);
         }
     }
 

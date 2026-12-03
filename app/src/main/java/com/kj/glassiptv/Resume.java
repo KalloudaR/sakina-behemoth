@@ -60,6 +60,13 @@ final class Resume {
         if (l.remove(id)) sp(c).edit().putString("cw_" + kind, String.join("\n", l)).apply();
     }
 
+    /** Takes a title out of "Continue watching" and forgets where it was left. */
+    static void forget(Context c, Vod.Item it) {
+        drop(c, it.series ? "s" : "m", it.id);
+        if (it.series) sp(c).edit().remove("le_" + it.id).apply();
+        else sp(c).edit().remove("p_" + it.key()).remove("d_" + it.key()).apply();
+    }
+
     /** Series: which episode to offer next. */
     static void lastEpisode(Context c, String seriesId, String episodeId) {
         sp(c).edit().putString("le_" + seriesId, episodeId).apply();

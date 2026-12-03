@@ -1,6 +1,7 @@
 package com.kj.glassiptv;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -22,13 +23,13 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Recording now, scheduled and finished recordings. OK plays, ☰ stops / cancels / deletes. */
+/** Recording now, scheduled and finished recordings. OK or ☰ on one: play, stop, cancel or delete. */
 public class RecordingsActivity extends Activity implements RecordService.Listener {
     private final List<Recorder.Rec> items = new ArrayList<>();
     private final Adapter ad = new Adapter();
     private TextView header, empty;
     private RecyclerView rv;
-    private long armedDelete = -1;
+    private long sayUntil;
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Runnable refresh = new Runnable() {
         @Override
@@ -60,7 +61,7 @@ public class RecordingsActivity extends Activity implements RecordService.Listen
         empty = new TextView(this);
         empty.setTextColor(Skin.color(this, R.attr.skSub));
         empty.setTextSize(17);
-        empty.setText("No recordings yet.\n\nTo record: on live TV press ☰ → \"● Record now\",\nor in the TV Guide press OK on a programme that hasn't started yet.");
+        empty.setText("No recordings yet.\n\nTo record: on live TV press ☰ → \"● Record now\",\nor in the TV Guide highlight a programme and press ☰.\nNo guide? ☰ → \"⏱ Record at a set time\".");
         root.addView(empty);
         rv = new RecyclerView(this);
         rv.setLayoutManager(new LinearLayoutManager(this));
@@ -96,7 +97,8 @@ public class RecordingsActivity extends Activity implements RecordService.Listen
     }
 
     private void reload() {
-        header.setText("Saving to: " + Recorder.storageLabel(this));
+        if (System.currentTimeMillis() > sayUntil)
+            header.setText("OK on a recording: play or delete      ·      Saving to: " + Recorder.storageLabel(this));
         int old = items.size();
         items.clear();
         items.addAll(Recorder.sorted(this));
@@ -108,7 +110,7 @@ public class RecordingsActivity extends Activity implements RecordService.Listen
 
     private void play(Recorder.Rec r) {
         if (r.path.isEmpty() || !new File(r.path).exists()) {
-            header.setText("That file is missing (was the USB drive removed?)");
+            say("That file is missing (was the USB drive removed?)");
             return;
         }
         startActivity(new Intent(this, VodPlayerActivity.class)
@@ -119,23 +121,100 @@ public class RecordingsActivity extends Activity implements RecordService.Listen
                 .putExtra(VodPlayerActivity.EXTRA_START, Resume.position(this, "r" + r.id)));
     }
 
+    /** A message in the header, kept a while before the storage line comes back. */
+    private void say(String s) {
+        sayUntil = System.currentTimeMillis() + 6000;
+        header.setText(s);
+    }
+
     private void menu(Recorder.Rec r) {
-        if (Recorder.RECORDING.equals(r.state)) {
-            Recorder.cancel(this, r.id);
-            header.setText("Stopping " + r.title + " – what was recorded is kept");
-        } else if (Recorder.SCHEDULED.equals(r.state)) {
-            Recorder.cancel(this, r.id);
-            header.setText("Cancelled " + r.title);
-            reload();
-        } else if (armedDelete == r.id) {
-            Recorder.remove(this, r.id, true);
-            armedDelete = -1;
-            header.setText("Deleted " + r.title);
-            reload();
-        } else {
-            armedDelete = r.id;
-            header.setText("Press ☰ again to delete \"" + r.title + "\" (" + Recorder.size(r.bytes) + ")");
+        List<String> names = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        boolean running = Recorder.isRunning(r), scheduled = Recorder.SCHEDULED.equals(r.state);
+        boolean file = !r.path.isEmpty() && new File(r.path).exists();
+        if (file && !scheduled) {
+            names.add("▶   Play");
+            acts.add(() -> play(r));
         }
+        if (running) {
+            names.add("■   Stop and keep it");
+            acts.add(() -> {
+                Recorder.cancel(this, r.id);
+                say("Stopping " + r.title + " – what was recorded is kept");
+            });
+            names.add("✗   Stop and delete it");
+            acts.add(() -> confirm("Stop recording and delete it?", r.title, () -> {
+                Recorder.discard(this, r.id);
+                say("Stopping and deleting " + r.title);
+            }));
+        } else if (scheduled) {
+            names.add("⏰   Keep it");
+            acts.add(() -> { });
+            names.add("✗   Cancel this recording");
+            acts.add(() -> {
+                Recorder.cancel(this, r.id);
+                say("Cancelled " + r.title);
+                afterRemoval();
+            });
+        } else {
+            names.add("✗   Delete");
+            acts.add(() -> confirm("Delete this recording?", r.title + "\n" + r.channelName + "  ·  " + Fmt.day(r.start)
+                    + (r.bytes > 0 ? "  ·  " + Recorder.size(r.bytes) : ""), () -> {
+                say(Recorder.remove(this, r.id, true) ? "Deleted " + r.title
+                        : "Couldn't delete " + r.title + " – is the USB drive write-protected?");
+                afterRemoval();
+            }));
+            List<Recorder.Rec> all = finished();
+            if (all.size() > 1) {
+                names.add("✗   Delete all finished  (" + all.size() + ")");
+                acts.add(() -> {
+                    long sum = 0;
+                    for (Recorder.Rec x : all) sum += x.bytes;
+                    confirm("Delete all " + all.size() + " finished recordings?", "This frees " + Recorder.size(sum)
+                            + ". Planned recordings are kept.", () -> {
+                        int failed = 0;
+                        for (Recorder.Rec x : all) if (!Recorder.remove(this, x.id, true)) failed++;
+                        say(failed == 0 ? "Deleted " + all.size() + " recordings" : failed + " could not be deleted");
+                        afterRemoval();
+                    });
+                });
+            }
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(r.title)
+                .setItems(names.toArray(new String[0]), (d, i) -> acts.get(i).run())
+                .show();
+    }
+
+    private void confirm(String title, String text, Runnable yes) {
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(title)
+                .setMessage(text)
+                .setPositiveButton("Delete", (x, w) -> yes.run())
+                .setNegativeButton("Keep", null)
+                .show();
+        d.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+    }
+
+    private List<Recorder.Rec> finished() {
+        List<Recorder.Rec> l = new ArrayList<>();
+        for (Recorder.Rec r : Recorder.sorted(this))
+            if (!Recorder.SCHEDULED.equals(r.state) && !Recorder.isRunning(r)) l.add(r);
+        return l;
+    }
+
+    /** The highlighted row is gone: highlight the one that took its place. */
+    private void afterRemoval() {
+        View f = rv.getFocusedChild();
+        int pos = f == null ? 0 : Math.max(0, rv.getChildAdapterPosition(f));
+        reload();
+        if (items.isEmpty()) return;
+        int to = Math.min(pos, items.size() - 1);
+        rv.scrollToPosition(to);
+        rv.postDelayed(() -> {
+            RecyclerView.ViewHolder vh = rv.findViewHolderForAdapterPosition(to);
+            if (vh != null) vh.itemView.requestFocus();
+        }, 100);
     }
 
     private final class Adapter extends RecyclerView.Adapter<Adapter.VH> {
@@ -158,16 +237,13 @@ public class RecordingsActivity extends Activity implements RecordService.Listen
             View v = getLayoutInflater().inflate(R.layout.item_episode, parent, false);
             VH vh = new VH(v);
             v.setOnClickListener(x -> {
-                if (vh.r == null) return;
-                if (Recorder.SCHEDULED.equals(vh.r.state)) header.setText("Not recorded yet – press ☰ to cancel it");
-                else play(vh.r);
+                if (vh.r != null) menu(vh.r);
             });
             v.setOnKeyListener((x, k, e) -> {
-                if (k == KeyEvent.KEYCODE_MENU && e.getAction() == KeyEvent.ACTION_DOWN && vh.r != null) {
+                if (k == KeyEvent.KEYCODE_MENU && e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0 && vh.r != null) {
                     menu(vh.r);
                     return true;
                 }
-                if (e.getAction() == KeyEvent.ACTION_DOWN && (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN)) armedDelete = -1;
                 return false;
             });
             return vh;

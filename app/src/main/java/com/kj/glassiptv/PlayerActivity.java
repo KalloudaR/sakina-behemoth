@@ -171,12 +171,18 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             public void onSelect(Channel c, Programme p, long s, long e) {
                 showGuideInfo(c, p, s, e);
             }
+
+            @Override
+            public void onMenu(Channel c, Programme p, long s, long e) {
+                showProgrammeMenu(c, p, s, e);
+            }
         });
 
         recent = new RecentStrip(this, repo, this::play);
         curGroup = sp.getString(Prefs.GROUP, Repo.G_ALL);
         repo.addListener(this);
         RecordService.addListener(this);
+        Recorder.rearmAll(this);
     }
 
     /** A 1-connection plan can't record and play live at the same time. */
@@ -192,9 +198,18 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private void showRecordingStatus() {
         Recorder.Rec r = RecordService.active();
         if (r == null) return;
+        if (vis(guide) || vis(menu) || vis(panel)) {  // the card would cover them
+            hideStatus();
+            return;
+        }
         showStatus("●  Recording " + r.channelName + " until " + Fmt.hm(this, r.recordUntil())
                 + "\nYour plan allows 1 stream at a time, so live TV is paused until it finishes."
                 + "\n\n☰ → Stop recording to watch now, or ☰ → Recordings.");
+    }
+
+    /** Shows or hides the recording card as the guide and the menus close and open. */
+    private void recordingCard() {
+        if (RecordService.active() != null && recordingBlocksLive()) showRecordingStatus();
     }
 
     @Override
@@ -208,21 +223,79 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             hideStatus();
             if (cur != null) prepare(cur);
         }
-        if (vis(guide)) grid.invalidate();
+        if (vis(guide)) grid.refresh();
     }
 
     /** OK on a programme that hasn't started: schedule it, or cancel it if already scheduled. */
     private void toggleRecording(Channel c, Programme p, long s, long e) {
-        Recorder.Rec existing = Recorder.find(this, c.id, s);
+        Recorder.Rec existing = Recorder.at(this, c.id, s, e);
         if (existing != null) {
             Recorder.cancel(this, existing.id);
-            note("Recording cancelled: " + (p != null ? p.title : c.name), false);
+            note("Recording cancelled: " + existing.title, false);
+        } else if (p == null) {
+            recordTimed(c, null, s, e);  // no guide here: choose the times
         } else {
-            Recorder.schedule(this, c, p != null ? p.title : c.name, s, e);
-            note("●  Will record " + (p != null ? p.title : c.name) + "  ·  " + Fmt.day(s) + " " + Fmt.range(this, s, e)
-                    + "\n   to " + (Recorder.onUsb(this) ? "the USB drive" : "internal storage") + "   (OK again to cancel)", false);
+            record(c, p != null ? p.title : c.name, s, e);
         }
-        grid.invalidate();
+        grid.refresh();
+    }
+
+    /** Records from {@code s}, or at once if that has passed; says why when it can't. */
+    private void record(Channel c, String title, long s, long e) {
+        String problem = Recorder.clashText(this, s, e);
+        if (problem != null) {
+            note("Can't record " + title + ": " + problem, true);
+            return;
+        }
+        boolean now = s <= System.currentTimeMillis();
+        String where = Recorder.onUsb(this) ? "the USB drive" : "internal storage";
+        Recorder.schedule(this, c, title, s, e);
+        note(now ? "●  Recording " + title + " until " + Fmt.hm(this, e + Recorder.POST) + " to " + where
+                : "●  Will record " + title + "  ·  " + Fmt.day(s) + " " + Fmt.range(this, s, e) + "\n   to " + where, false);
+    }
+
+    private void recordTimed(Channel c, String title, long s, long e) {
+        List<Channel> l = vis(guide) ? grid.list() : zapList();
+        if (indexOf(l, c) < 0) l = java.util.Collections.singletonList(c);
+        new TimedRecord(this, l, c, title, s, e, (ch, t, from, to) -> {
+            record(ch, t, from, to);
+            grid.refresh();
+        }).show();
+    }
+
+    /** ☰ in the guide: what can be done with the highlighted programme. */
+    private void showProgrammeMenu(Channel c, Programme p, long s, long e) {
+        long now = System.currentTimeMillis();
+        String name = p != null ? p.title : c.name;
+        menuList.removeAllViews();
+        if (e > now && s <= now) addMenu("▶  Watch " + c.name, () -> {
+            if (cur != null && cur.id.equals(c.id)) hideGuide();
+            else play(c);
+        });
+        if (e <= now && c.archiveDays > 0) addMenu("↺  Replay " + name, () -> replay(c, p != null ? p : new Programme(s, e, "Recording", "")));
+        if (e > now) {
+            // Without a guide there is no programme to record: only the times.
+            Recorder.Rec rec = Recorder.at(this, c.id, s, e);
+            if (rec == null && p != null) addMenu(s <= now ? "●  Record until " + Fmt.hm(this, e)
+                    : "●  Record  " + Fmt.range(this, s, e), () -> {
+                record(c, name, s, e);
+                grid.refresh();
+            });
+            if (rec == null) addMenu("⏱  Record, set the times…", () -> recordTimed(c, p != null ? p.title : null, s, e));
+            else addMenu(Recorder.isRunning(rec) ? "■  Stop recording" : "✗  Cancel recording", () -> {
+                boolean running = Recorder.isRunning(rec);
+                Recorder.cancel(this, rec.id);
+                note(running ? "Stopping the recording – what was recorded is kept in Recordings" : "Recording cancelled: " + rec.title, false);
+                grid.refresh();
+            });
+        }
+        int n = Recorder.list(this).size();
+        addMenu("Recordings" + (n > 0 ? "  (" + n + ")" : ""), () -> startActivity(new Intent(this, RecordingsActivity.class)));
+        addMenu("Main menu   ›", () -> {
+            hideGuide();
+            showMenu();
+        });
+        openMenu(e > now && s <= now ? 1 : 0);  // on now: OK already watches, so ☰ offers recording first
     }
 
     private void recordNow() {
@@ -230,10 +303,17 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         if (c == null) return;
         long now = System.currentTimeMillis();
         Programme p = repo.epg.now(c, now);
-        long end = p != null ? p.stop : now + 60 * 60_000L;
-        Recorder.recordNow(this, c, p != null ? p.title : c.name, end);
-        note("●  Recording " + c.name + " until " + Fmt.hm(this, end + Recorder.POST)
-                + " to " + (Recorder.onUsb(this) ? "the USB drive" : "internal storage"), false);
+        menuList.removeAllViews();
+        if (p != null) addMenu("●  " + p.title + "  (until " + Fmt.hm(this, p.stop) + ")", () -> record(c, p.title, p.start, p.stop));
+        addMenu("⏱  Set start and end time…", () -> recordTimed(c, null, now, now + 60 * 60_000L));
+        for (int m : new int[]{30, 60, 120, 180}) {
+            addMenu("●  " + (m < 60 ? m + " minutes" : m == 60 ? "1 hour" : m / 60 + " hours"), () -> {
+                long t = System.currentTimeMillis();
+                record(c, p != null ? p.title : c.name, t, t + m * 60_000L);
+            });
+        }
+        addMenu("‹   Back", this::showMenu);
+        openMenu(0);
     }
 
     @Override
@@ -709,16 +789,13 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) return true;
             return super.dispatchKeyEvent(e);
         }
-        if (vis(guide)) {
+        if (vis(guide) && !vis(menu)) {
             if (k == KeyEvent.KEYCODE_BACK) {
                 if (first) hideGuide();
                 return true;
             }
             if (k == KeyEvent.KEYCODE_MENU) {
-                if (first) {
-                    hideGuide();
-                    showMenu();
-                }
+                if (first) grid.menuSel();
                 return true;
             }
             return super.dispatchKeyEvent(e);
@@ -1243,6 +1320,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         if (l.isEmpty() || indexOf(l, focus) < 0) l = zapList();
         if (l.isEmpty()) return;
         guide.setVisibility(View.VISIBLE);
+        recordingCard();
         // See-through guide: the picture stays full size behind it.
         setPreview(!Glass.on(this));
         grid.setData(l, Math.max(0, indexOf(l, focus)));
@@ -1252,6 +1330,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private void hideGuide() {
         guide.setVisibility(View.GONE);
         setPreview(false);
+        recordingCard();
     }
 
     private void setPreview(boolean small) {
@@ -1296,9 +1375,10 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         gChannel.setText(c.number + "   " + c.name + (Repo.G_ALL.equals(curGroup) ? "" : "   ·   " + curGroup));
         gTitle.setText(p != null ? p.title : "No programme information");
         String when = Fmt.day(s) + "   " + Fmt.range(this, s, e);
-        if (s <= now && e > now) when += "   ·   on now";
+        if (s <= now && e > now) when += Recorder.at(this, c.id, s, e) != null ? "   ·   ● recording   (☰ to stop)" : "   ·   on now   ·   ☰ to record";
         else if (e <= now && c.archiveDays > 0 && s >= now - c.archiveDays * 24L * 3_600_000L) when += "   ·   ↺ press OK to replay";
-        else if (s > now) when += Recorder.find(this, c.id, s) != null ? "   ·   ● will be recorded (OK to cancel)" : "   ·   press OK to record";
+        else if (s > now) when += Recorder.at(this, c.id, s, e) != null ? "   ·   ● will be recorded (OK to cancel)"
+                : p != null ? "   ·   press OK to record" : "   ·   press OK to set a recording";
         gTime.setText(when);
         gDesc.setText(p != null ? p.desc : "");
     }
@@ -1306,6 +1386,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     // ------------------------------------------------------------------ menu
 
     private void showMenu() {
+        Vod.warm(this);
         hideBannerNow();
         hidePanel();
         menuList.removeAllViews();
@@ -1326,7 +1407,11 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             Recorder.cancel(this, rec.id);
             note("Stopping the recording – what was recorded is kept in Recordings", false);
         });
-        else if (cur != null) addMenu("●  Record now: " + cur.name, this::recordNow);
+        else if (cur != null) addMenu("●  Record now: " + cur.name + "   ›", this::recordNow);
+        if (cur != null) addMenu("⏱  Record at a set time…", () -> {
+            long t = System.currentTimeMillis();
+            recordTimed(cur, null, t + 60 * 60_000L - t % (30 * 60_000L), t + 120 * 60_000L - t % (30 * 60_000L));
+        });
         int n = Recorder.list(this).size();
         addMenu("Recordings" + (n > 0 ? "  (" + n + ")" : ""), () -> startActivity(new Intent(this, RecordingsActivity.class)));
         addMenu("Multi-view (split / PiP)", () -> startActivityForResult(
@@ -1379,6 +1464,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         acct.setText(a);
         acct.setVisibility(a.isEmpty() ? View.GONE : View.VISIBLE);
         menu.setVisibility(View.VISIBLE);
+        recordingCard();
         View v = menuList.getChildAt(Math.max(0, Math.min(focus, menuList.getChildCount() - 1)));
         if (v != null) v.requestFocus();
     }
@@ -1572,6 +1658,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
 
     private void hideMenu() {
         menu.setVisibility(View.GONE);
+        if (vis(guide)) grid.requestFocus();
+        recordingCard();
     }
 
     private int dp(float v) {

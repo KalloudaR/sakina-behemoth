@@ -10,7 +10,7 @@
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="174dp">
+        android:layout_height="188dp">
 
         <ImageView
             android:id="@+id/p_img"

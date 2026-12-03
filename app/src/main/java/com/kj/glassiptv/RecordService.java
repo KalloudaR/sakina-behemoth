@@ -38,12 +38,23 @@ public class RecordService extends Service {
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     private volatile boolean stop;
+    /** The next recording, waiting for this one to end, and when this one ends early to make room for it. */
+    private volatile long queued, cutAt = Long.MAX_VALUE;
+    private static volatile long deleteId;
     private Thread worker;
     private PowerManager.WakeLock wake;
     private WifiManager.WifiLock wifi;
 
     static Recorder.Rec active() {
         return active;
+    }
+
+    static void deleteWhenStopped(long id) {
+        deleteId = id;
+    }
+
+    private long until(Recorder.Rec r) {
+        return Math.min(r.recordUntil(), cutAt);
     }
 
     static void addListener(Listener l) {
@@ -70,12 +81,19 @@ public class RecordService extends Service {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             stop = true;
             if (worker != null) worker.interrupt();
+            if (active == null) stopSelf();
             return START_NOT_STICKY;
         }
         long id = intent == null ? 0 : intent.getLongExtra(EXTRA_ID, 0);
         Recorder.Rec r = Recorder.get(this, id);
         if (r == null || !Recorder.SCHEDULED.equals(r.state)) {
             if (active == null) stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (active != null && r.start >= active.end) {
+            // Back to back: only the extra minutes around the programmes overlap, so this one takes over.
+            cutAt = Math.min(cutAt, Math.max(System.currentTimeMillis(), r.start));
+            queued = r.id;
             return START_NOT_STICKY;
         }
         if (active != null) {
@@ -107,6 +125,9 @@ public class RecordService extends Service {
         r.path = f.getAbsolutePath();
         r.state = Recorder.RECORDING;
         Recorder.update(this, r);
+        stop = false;
+        queued = 0;
+        cutAt = Long.MAX_VALUE;
         active = r;
         String tv = IpadServer.tvOn;
         IpadServer.tvTakes(this, "*");  // the recording needs the connection; what the TV shows is unchanged
@@ -132,10 +153,10 @@ public class RecordService extends Service {
         try {
             out = new FileOutputStream(f, true);
             int part = 1;
-            while (!stop && System.currentTimeMillis() < r.recordUntil()) {
+            while (!stop && System.currentTimeMillis() < until(r)) {
                 try (InputStream in = Http.open(url)) {
                     int n;
-                    while (!stop && System.currentTimeMillis() < r.recordUntil() && (n = in.read(buf)) > 0) {
+                    while (!stop && System.currentTimeMillis() < until(r) && (n = in.read(buf)) > 0) {
                         if (r.bytes + n > PART_LIMIT) {
                             // USB drives are usually FAT32, which can't hold a file over 4 GB: carry on in a new part.
                             out.close();
@@ -199,8 +220,19 @@ public class RecordService extends Service {
     }
 
     private void finishUp() {
+        Recorder.Rec done = active;
+        if (done != null && done.id == deleteId) {
+            deleteId = 0;
+            Recorder.remove(this, done.id, true);
+        }
         active = null;
         releaseLocks();
+        long next = queued;
+        queued = 0;
+        if (next != 0) {
+            onStartCommand(new Intent().putExtra(EXTRA_ID, next), 0, 0);
+            if (active != null) return;
+        }
         stopForeground(true);
         announce(null);
         stopSelf();

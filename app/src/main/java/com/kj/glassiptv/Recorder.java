@@ -107,14 +107,6 @@ final class Recorder {
         return null;
     }
 
-    /** Scheduled or recording entry for this channel's programme starting at {@code start}. */
-    static Rec find(Context c, String channelId, long start) {
-        for (Rec r : list(c)) {
-            if (r.channelId.equals(channelId) && r.start == start && (SCHEDULED.equals(r.state) || RECORDING.equals(r.state))) return r;
-        }
-        return null;
-    }
-
     // ------------------------------------------------------------------ storage
 
     /** A USB drive's app folder if one is attached, otherwise internal storage. */
@@ -164,7 +156,10 @@ final class Recorder {
         String when = new SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.US).format(new Date(r.start));
         String name = (r.channelName + " - " + r.title + " - " + when).replaceAll("[\\\\/:*?\"<>|]+", "_").trim();
         if (name.length() > 120) name = name.substring(0, 120);
-        return new File(storageDir(c), name + ".ts");
+        File dir = storageDir(c), f = new File(dir, name + ".ts");
+        // The same programme recorded twice must not be added onto the first file.
+        for (int i = 2; f.exists(); i++) f = new File(dir, name + " (" + i + ").ts");
+        return f;
     }
 
     /** A new list entry and file for the next part of a recording that hit the file-size limit. */
@@ -206,9 +201,38 @@ final class Recorder {
         return r;
     }
 
-    /** Starts at once: the start lies in the past of the pre-roll, so arm() launches it immediately. */
-    static void recordNow(Context c, Channel ch, String title, long end) {
-        schedule(c, ch, title, System.currentTimeMillis(), end);
+    /** A recording (running or planned) at the same time, or null. Only one runs at a time. */
+    static Rec clash(Context c, long start, long end) {
+        long now = System.currentTimeMillis();
+        for (Rec r : list(c)) {
+            if (!SCHEDULED.equals(r.state) && !isRunning(r)) continue;
+            if (r.start < end && r.end > Math.max(start, now)) return r;
+        }
+        return null;
+    }
+
+    /** Why this time can't be recorded, or null. */
+    static String clashText(Context c, long start, long end) {
+        Rec o = clash(c, start, end);
+        if (o == null) return null;
+        return "\"" + o.title + "\" on " + o.channelName
+                + (isRunning(o) ? " is recording until " + Fmt.hm(c, o.end)
+                : " is set to record  ·  " + Fmt.day(o.start) + " " + Fmt.range(c, o.start, o.end))
+                + ".\nOnly one recording at a time. Remove that one in ☰ → Recordings.";
+    }
+
+    /** The planned or running recording that covers (at least half of) this time on this channel. */
+    static Rec at(Context c, String channelId, long start, long end) {
+        for (Rec r : list(c)) {
+            if (!r.channelId.equals(channelId) || !SCHEDULED.equals(r.state) && !isRunning(r)) continue;
+            if (Math.min(r.end, end) - Math.max(r.start, start) >= (end - start) / 2) return r;
+        }
+        return null;
+    }
+
+    static boolean isRunning(Rec r) {
+        Rec a = RecordService.active();
+        return RECORDING.equals(r.state) && a != null && a.id == r.id;
     }
 
     static void arm(Context c, Rec r) {
@@ -235,6 +259,13 @@ final class Recorder {
         Rec r = get(c, id);
         if (r == null) return;
         if (RECORDING.equals(r.state)) {
+            if (!isRunning(r)) {  // left over from a restart: nothing is writing to it
+                r.bytes = r.path.isEmpty() ? 0 : new File(r.path).length();
+                r.state = r.bytes > 0 ? DONE : FAILED;
+                if (r.note.isEmpty()) r.note = "interrupted";
+                update(c, r);
+                return;
+            }
             c.startService(new Intent(c, RecordService.class).setAction(RecordService.ACTION_STOP));
             return;
         }
@@ -243,25 +274,44 @@ final class Recorder {
         remove(c, id, false);
     }
 
-    static void remove(Context c, long id, boolean deleteFile) {
+    /** Stops a recording that is running and throws away what it recorded. */
+    static void discard(Context c, long id) {
+        Rec r = get(c, id);
+        if (r == null) return;
+        if (isRunning(r)) {
+            RecordService.deleteWhenStopped(id);
+            cancel(c, id);
+        } else {
+            cancel(c, id);
+            remove(c, id, true);
+        }
+    }
+
+    /** False if the file is there but could not be deleted (the entry is then kept). */
+    static synchronized boolean remove(Context c, long id, boolean deleteFile) {
+        boolean ok = true;
         List<Rec> l = list(c);
         for (int i = l.size() - 1; i >= 0; i--) {
             if (l.get(i).id != id) continue;
             if (deleteFile && !l.get(i).path.isEmpty()) {
-                //noinspection ResultOfMethodCallIgnored
-                new File(l.get(i).path).delete();
+                File f = new File(l.get(i).path);
+                if (f.exists() && !f.delete()) {
+                    ok = false;
+                    continue;
+                }
             }
             l.remove(i);
         }
         save(c, l);
+        return ok;
     }
 
-    /** After a reboot alarms are gone: re-arm future ones, start any that should be running now. */
+    /** After a reboot or an app update alarms are gone: re-arm future ones, start any that should be running now. */
     static void rearmAll(Context c) {
         long now = System.currentTimeMillis();
         List<Rec> l = list(c);
         for (Rec r : l) {
-            if (RECORDING.equals(r.state)) {
+            if (RECORDING.equals(r.state) && RecordService.active() == null) {
                 r.state = r.recordUntil() > now ? SCHEDULED : DONE;  // interrupted by the restart
             }
             if (SCHEDULED.equals(r.state) && r.recordUntil() <= now) {

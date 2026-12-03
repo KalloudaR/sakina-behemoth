@@ -75,7 +75,7 @@ final class Vod {
     }
 
     private static final ExecutorService bg = Executors.newFixedThreadPool(2, r -> new Thread(() -> {
-        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
+        android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_LESS_FAVORABLE);
         r.run();
     }, "vod-loader"));
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -85,6 +85,20 @@ final class Vod {
     private static final HashMap<Boolean, Library> merged = new HashMap<>();
     private static final HashMap<Boolean, List<Library>> mergedFrom = new HashMap<>();
     private static int gen;
+    /** A kept list older than this is shown, and fetched again meanwhile. */
+    private static final long REFRESH_MS = 3 * 3_600_000L;
+    private static volatile long reloadedAt;
+    private static final java.util.HashSet<String> refreshing = new java.util.HashSet<>();
+    /** Told when a newer list has arrived in the background. */
+    private static Runnable refreshed;
+
+    static void onRefreshed(Runnable r) {
+        refreshed = r;
+    }
+
+    static void offRefreshed(Runnable r) {
+        if (refreshed == r) refreshed = null;
+    }
 
     private Vod() {}
 
@@ -148,6 +162,33 @@ final class Vod {
 
     /** Loads (or returns the cached) movie or series library; in the combined view, every provider's in one. */
     static void library(Context ctx, boolean isSeries, Done<Library> cb) {
+        List<Done<Library>> same = waiting.get(isSeries);
+        if (same != null) {  // already on its way
+            same.add(cb);
+            return;
+        }
+        final List<Done<Library>> list = new ArrayList<>();
+        list.add(cb);
+        waiting.put(isSeries, list);
+        fetch(ctx, isSeries, (l, err) -> {
+            if (waiting.get(isSeries) == list) waiting.remove(isSeries);
+            for (Done<Library> d : new ArrayList<>(list)) d.done(l, err);
+        });
+    }
+
+    private static final HashMap<Boolean, List<Done<Library>>> waiting = new HashMap<>();
+
+    /** Reads the kept lists into memory, so Movies and Series open at once. Downloads nothing that isn't kept. */
+    static void warm(Context ctx) {
+        for (boolean series : new boolean[]{false, true}) {
+            boolean kept = true;
+            List<String> ids = sources(ctx);
+            for (String id : ids) kept &= VodStore.age(ctx, id + (series ? "s" : "m")) != Long.MAX_VALUE;
+            if (kept && !ids.isEmpty()) library(ctx, series, (l, err) -> { });
+        }
+    }
+
+    private static void fetch(Context ctx, boolean isSeries, Done<Library> cb) {
         Context c = ctx.getApplicationContext();
         List<String> ids = sources(c);
         if (ids.isEmpty()) {
@@ -178,7 +219,15 @@ final class Vod {
                 String err = null;
                 try {
                     Http.threadAgent.set(Providers.agent(c, id));
-                    lib = load(cr, id, isSeries);
+                    String key = id + (isSeries ? "s" : "m"), sig = cr[0] + "|" + cr[1] + "|" + cr[2];
+                    lib = VodStore.load(c, key, sig, id, isSeries);
+                    if (lib == null) {
+                        lib = load(cr, id, isSeries);
+                        keep(c, key, sig, lib);
+                    } else {
+                        long age = VodStore.age(c, key);
+                        if (age > REFRESH_MS || System.currentTimeMillis() - age < reloadedAt) main.post(() -> refresh(c, id, isSeries, cr, my));
+                    }
                 } catch (Throwable t) {
                     err = t instanceof OutOfMemoryError ? "the library is too large for this device's memory"
                             : t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage();
@@ -196,6 +245,34 @@ final class Vod {
                 });
             });
         }
+    }
+
+    private static void keep(Context c, String key, String sig, Library lib) {
+        if (!lib.all.isEmpty()) bg.execute(() -> VodStore.save(c, key, sig, lib));
+    }
+
+    /** Fetches a list again while the kept one is in use. */
+    private static void refresh(Context c, String id, boolean isSeries, String[] cr, int my) {
+        String key = id + (isSeries ? "s" : "m"), sig = cr[0] + "|" + cr[1] + "|" + cr[2];
+        if (!refreshing.add(key)) return;
+        bg.execute(() -> {
+            Library lib = null;
+            try {
+                Http.threadAgent.set(Providers.agent(c, id));
+                lib = load(cr, id, isSeries);
+                keep(c, key, sig, lib);
+            } catch (Throwable ignored) {
+                // the kept one stays
+            }
+            final Library fl = lib;
+            main.post(() -> {
+                refreshing.remove(key);
+                if (fl == null || fl.all.isEmpty() || my != gen) return;
+                cache.put(key, fl);
+                cacheSig.put(key, sig);
+                if (refreshed != null) refreshed.run();
+            });
+        });
     }
 
     private static void finish(Context c, boolean isSeries, List<String> ids, Library[] got, String[] errs, Done<Library> cb) {
@@ -271,6 +348,8 @@ final class Vod {
 
     static void forget() {
         gen++;
+        waiting.clear();
+        reloadedAt = System.currentTimeMillis();
         cache.clear();
         cacheSig.clear();
         merged.clear();

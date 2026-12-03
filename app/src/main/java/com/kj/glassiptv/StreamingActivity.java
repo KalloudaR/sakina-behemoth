@@ -409,7 +409,7 @@ public class StreamingActivity extends Activity {
                 Glide.with(StreamingActivity.this).clear(vh.img);
                 vh.img.setImageDrawable(null);
             } else {
-                Glide.with(StreamingActivity.this).load(t.poster).centerCrop().into(vh.img);
+                Poster.load(Glide.with(StreamingActivity.this), t.poster, Poster.GRID, vh.img);
             }
         }
 

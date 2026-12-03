@@ -18,18 +18,12 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.bumptech.glide.Glide;
-import com.bumptech.glide.load.DataSource;
-import com.bumptech.glide.load.engine.GlideException;
-import com.bumptech.glide.request.RequestListener;
-import com.bumptech.glide.request.target.Target;
 
-import android.graphics.drawable.Drawable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -59,6 +53,7 @@ public class LibraryActivity extends Activity {
         if (pendingCat != null && !pendingCat.equals(curCat)) showCat(pendingCat);
     };
     private final Runnable applySearch = this::runSearch;
+    private final Runnable newer = this::takeNewer;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -125,6 +120,22 @@ public class LibraryActivity extends Activity {
             focusCat();
             if (l.problem != null) android.widget.Toast.makeText(this, l.problem, android.widget.Toast.LENGTH_LONG).show();
         });
+        Vod.onRefreshed(newer);
+    }
+
+    /** A newer list came in while this one was shown. */
+    private void takeNewer() {
+        Vod.library(this, isSeries, (l, err) -> {
+            if (isFinishing() || l == null || l == lib) return;
+            lib = l;
+            // Browsing the pictures or searching: nothing moves under the highlight, the new list shows next time.
+            if (!query.isEmpty() || gridRv.hasFocus() || search.hasFocus()) return;
+            String keep = curCat;
+            buildCats();
+            curCat = null;
+            showCat(catList.contains(keep) ? keep : catList.get(0));
+            focusCat();
+        });
     }
 
     @Override
@@ -182,7 +193,7 @@ public class LibraryActivity extends Activity {
         shown = itemsFor(cat);
         pa.notifyDataSetChanged();
         gridRv.scrollToPosition(0);
-        catTitle.setText(cat + "   ·   " + shown.size());
+        catTitle.setText(cat + "   ·   " + shown.size() + (C_CONTINUE.equals(cat) ? "   ·   ☰ on a title to remove it" : ""));
         status.setText(shown.isEmpty() ? "Nothing here" : "");
         ca.notifyItemRangeChanged(0, catList.size(), "sel");
     }
@@ -227,6 +238,58 @@ public class LibraryActivity extends Activity {
             if (vh != null) vh.itemView.requestFocus();
             else if (tries > 0) focusLater(rv, pos, tries - 1);
         }, 40);
+    }
+
+    /** ☰ or holding OK on a title. */
+    private void titleMenu(Vod.Item it) {
+        List<Vod.Item> cont = continueList();
+        boolean in = false;
+        for (Vod.Item x : cont) in |= x.id.equals(it.id);
+        if (!in) {
+            open(it);
+            return;
+        }
+        List<String> names = new ArrayList<>();
+        List<Runnable> acts = new ArrayList<>();
+        names.add("▶   Open");
+        acts.add(() -> open(it));
+        names.add("✗   Remove from Continue watching");
+        acts.add(() -> {
+            Resume.forget(this, it);
+            afterRemoval(it);
+        });
+        if (cont.size() > 1) {
+            names.add("✗   Remove all  (" + cont.size() + ")");
+            acts.add(() -> new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle("Remove all " + cont.size() + " from Continue watching?")
+                    .setMessage("Where you stopped in them is forgotten too.")
+                    .setPositiveButton("Remove all", (d, w) -> {
+                        for (Vod.Item x : cont) Resume.forget(this, x);
+                        afterRemoval(it);
+                    })
+                    .setNegativeButton("Keep", null)
+                    .show().getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus());
+        }
+        new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(it.name)
+                .setItems(names.toArray(new String[0]), (d, i) -> acts.get(i).run())
+                .show();
+    }
+
+    private void afterRemoval(Vod.Item gone) {
+        if (!C_CONTINUE.equals(curCat) || !query.isEmpty()) {
+            buildCats();
+            pa.notifyItemRangeChanged(0, shown.size(), "p");
+            return;
+        }
+        int pos = 0;
+        for (int i = 0; i < shown.size(); i++) if (shown.get(i).id.equals(gone.id)) pos = i;
+        buildCats();
+        curCat = null;
+        boolean left = catList.contains(C_CONTINUE);
+        showCat(catList.get(0));
+        if (left) focusGrid(Math.min(pos, shown.size() - 1));
+        else focusCat();
     }
 
     private void open(Vod.Item it) {
@@ -331,9 +394,17 @@ public class LibraryActivity extends Activity {
             v.setOnClickListener(x -> {
                 if (vh.it != null) open(vh.it);
             });
+            v.setOnLongClickListener(x -> {
+                if (vh.it != null) titleMenu(vh.it);
+                return true;
+            });
             v.setOnKeyListener((x, k, e) -> {
                 if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
                 int p = vh.getBindingAdapterPosition();
+                if (k == KeyEvent.KEYCODE_MENU) {
+                    if (e.getRepeatCount() == 0 && vh.it != null) titleMenu(vh.it);
+                    return true;
+                }
                 if (k == KeyEvent.KEYCODE_DPAD_LEFT && p % SPAN == 0) {
                     focusCat();
                     return true;
@@ -365,23 +436,13 @@ public class LibraryActivity extends Activity {
                 vh.rating.setText(it.rating.isEmpty() ? "" : "★ " + it.rating);
                 vh.rating.setVisibility(it.rating.isEmpty() ? View.GONE : View.VISIBLE);
                 vh.fallback.setText(it.name);
-                vh.fallback.setVisibility(it.poster.isEmpty() ? View.VISIBLE : View.GONE);
                 if (it.poster.isEmpty()) {
+                    vh.fallback.setVisibility(View.VISIBLE);
                     Glide.with(LibraryActivity.this).clear(vh.img);
                     vh.img.setImageDrawable(null);
                 } else {
-                    Glide.with(LibraryActivity.this).load(it.poster).centerCrop().listener(new RequestListener<Drawable>() {
-                        @Override
-                        public boolean onLoadFailed(@Nullable GlideException e, Object m, @NonNull Target<Drawable> t, boolean first) {
-                            vh.fallback.setVisibility(View.VISIBLE);
-                            return false;
-                        }
-
-                        @Override
-                        public boolean onResourceReady(@NonNull Drawable r, @NonNull Object m, Target<Drawable> t, @NonNull DataSource d, boolean first) {
-                            return false;
-                        }
-                    }).into(vh.img);
+                    float d = getResources().getDisplayMetrics().density;
+                    Poster.load(Glide.with(LibraryActivity.this), it.poster, Poster.GRID, (int) (126 * d), (int) (188 * d), vh.img, vh.fallback);
                 }
             }
             int prog = isSeries ? 0 : Resume.progress(LibraryActivity.this, it.key());
@@ -396,6 +457,7 @@ public class LibraryActivity extends Activity {
     }
 
     private String titleLine(Vod.Item it) {
+        if (query.isEmpty() && C_CONTINUE.equals(curCat)) return it.name + "   ·   ☰ to remove";
         String where = query.isEmpty() ? curCat : "Search “" + query + "”";
         if (Providers.combined(this)) where += "   ·   " + Providers.name(this, Providers.owner(it.id));
         return where + "   ·   " + it.name;
@@ -404,6 +466,7 @@ public class LibraryActivity extends Activity {
     @Override
     protected void onDestroy() {
         h.removeCallbacksAndMessages(null);
+        Vod.offRefreshed(newer);
         super.onDestroy();
     }
 }
