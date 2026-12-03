@@ -14,6 +14,9 @@ import android.net.Network;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.SpannableString;
+import android.text.TextUtils;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -21,6 +24,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import org.json.JSONObject;
@@ -36,8 +40,12 @@ public class MainActivity extends Activity {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FrameLayout ui;
     private TextView clock, ampm, date, hijri, weather, verseAr, verseTr;
-    private TextView leftName, leftTime;
-    private LinearLayout prayers, dock, verse, left;
+    private TextView leftName, leftTime, news;
+    private LinearLayout prayers, dock, verse, left, line, foot;
+    private final List<List<View>> pages = new ArrayList<>();
+    private List<String> headlines = new ArrayList<>();
+    private int page, headline;
+    private long pageAt, newsAt;
     private boolean hidden, arabic, resumed;
     private int swallow = -1, ticks;
     private ConnectivityManager.NetworkCallback network;
@@ -86,6 +94,28 @@ public class MainActivity extends Activity {
         at.topMargin = Ui.dp(this, 14);
         at.rightMargin = Ui.dp(this, 20);
         root.addView(left, at);
+        line = Ui.row(this, false);
+        line.setBackground(Ui.glass(this, 18, 0xB0101420, 0));
+        line.setPadding(Ui.dp(this, 10), Ui.dp(this, 7), Ui.dp(this, 10), Ui.dp(this, 7));
+        line.setVisibility(View.GONE);
+        news = Ui.text(this, "", 15, Ui.WHITE);
+        news.setBackground(Ui.glass(this, 18, 0xB0101420, 0));
+        news.setPadding(Ui.dp(this, 18), Ui.dp(this, 7), Ui.dp(this, 18), Ui.dp(this, 7));
+        news.setMaxWidth(getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 96));
+        news.setMaxLines(2);
+        news.setEllipsize(TextUtils.TruncateAt.END);
+        news.setGravity(Gravity.CENTER);
+        news.setVisibility(View.GONE);
+        foot = Ui.row(this, true);
+        foot.setGravity(Gravity.CENTER_HORIZONTAL);
+        foot.setAlpha(0);
+        LinearLayout.LayoutParams above = Ui.lp(-2, -2);
+        above.bottomMargin = Ui.dp(this, 8);
+        foot.addView(news, above);
+        foot.addView(line, Ui.lp(-2, -2));
+        at = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        at.bottomMargin = Ui.dp(this, 20);
+        root.addView(foot, at);
         buildTop();
         buildBottom();
 
@@ -249,7 +279,11 @@ public class MainActivity extends Activity {
     }
 
     private void load() {
-        Data.refresh(this, () -> { if (!isDestroyed()) drawTime(); });
+        Data.refresh(this, () -> {
+            if (isDestroyed()) return;
+            drawTime();
+            if (hidden) drawLine();
+        });
     }
 
     private void drawTime() {
@@ -374,8 +408,14 @@ public class MainActivity extends Activity {
         hidden = h;
         ui.animate().alpha(h ? 0 : 1).setDuration(350).start();
         left.animate().alpha(h ? 1 : 0).setDuration(350).start();
+        foot.animate().alpha(h ? 1 : 0).setDuration(350).start();
         handler.removeCallbacks(count);
-        if (h) count();
+        if (h) {
+            page = 0;
+            drawLine();
+            drawNews();
+            count();
+        }
     }
 
     /** Counts down to the next prayer while everything else is hidden. */
@@ -392,7 +432,86 @@ public class MainActivity extends Activity {
             leftName.setText(String.format(Locale.ROOT, T.TIME_LEFT.in(this), Adhan.NAMES[(int) n[0]].in(this)));
             leftTime.setText(String.format(Locale.ROOT, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60));
         }
+        foot.setTranslationX(Ui.dp(this, now / 60_000 * 5 % 13 - 6));
+        foot.setTranslationY(-Ui.dp(this, now / 60_000 * 3 % 8));
+        if (pages.size() > 1 && Math.abs(now - pageAt) > 10_000) {
+            page = (page + 1) % pages.size();
+            showPage();
+        }
+        if (headlines.size() > 1 && Math.abs(now - newsAt) > 10_000) {
+            headline++;
+            showNews();
+        }
+        News.refresh(this, () -> { if (hidden && resumed && !isDestroyed()) drawNews(); });
+        Market.refresh(this, false, () -> { if (hidden && resumed && !isDestroyed()) drawLine(); });
         handler.postDelayed(count, 1000 - now % 1000 + 5);
+    }
+
+    /** Weather, stocks and crypto under the idle picture; more than fits one line takes turns. */
+    private void drawLine() {
+        List<View> all = new ArrayList<>();
+        JSONObject w = Prefs.of(this).getBoolean("idle_weather", true) ? Data.weather(this) : null;
+        JSONObject c = w == null ? null : w.optJSONObject("current");
+        if (c != null) {
+            int code = c.optInt("weather_code");
+            all.add(item(Data.icon(code, c.optInt("is_day", 1) == 1) + " " + Ui.ltr(Math.round(c.optDouble("temperature_2m"))
+                    + (Prefs.of(this).getBoolean("weather_f", false) ? "°F" : "°C")), Data.sky(code).in(this), Ui.SOFT));
+        }
+        for (boolean crypto : new boolean[]{false, true}) {
+            for (Market.Quote q : Market.quotes(this, crypto)) {
+                int color = q.change >= 0.005 ? 0xFF7BE495 : q.change <= -0.005 ? 0xFFFF8F8F : Ui.SOFT;
+                all.add(item(Market.name(this, q.symbol) + "  " + Ui.ltr(Market.price(q, crypto)), Ui.ltr(Market.change(q)), color));
+            }
+        }
+        pages.clear();
+        int room = getResources().getDisplayMetrics().widthPixels - Ui.dp(this, 96), used = room + 1;
+        for (View v : all) {
+            v.measure(0, 0);
+            if (used + v.getMeasuredWidth() > room) {
+                pages.add(new ArrayList<>());
+                used = 0;
+            }
+            pages.get(pages.size() - 1).add(v);
+            used += v.getMeasuredWidth();
+        }
+        if (page >= pages.size()) page = 0;
+        showPage();
+    }
+
+    private void showPage() {
+        pageAt = System.currentTimeMillis();
+        line.removeAllViews();
+        line.setVisibility(pages.isEmpty() ? View.GONE : View.VISIBLE);
+        if (!pages.isEmpty()) for (View v : pages.get(page)) line.addView(v);
+    }
+
+    /** One headline at a time, above the line. */
+    private void drawNews() {
+        headlines = News.headlines(this);
+        headline = 0;
+        showNews();
+    }
+
+    private void showNews() {
+        newsAt = System.currentTimeMillis();
+        String name = News.name(this);
+        boolean show = name != null && !headlines.isEmpty();
+        news.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        SpannableString s = new SpannableString(name + "   " + headlines.get(headline % headlines.size()));
+        s.setSpan(new ForegroundColorSpan(Ui.GOLD), 0, name.length(), 0);
+        news.setText(s);
+    }
+
+    private View item(String name, String value, int color) {
+        LinearLayout r = Ui.row(this, false);
+        r.setPadding(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
+        r.addView(Ui.text(this, name, 14, Ui.WHITE));
+        TextView v = Ui.text(this, value, 13, color);
+        LinearLayout.LayoutParams lp = Ui.lp(-2, -2);
+        lp.setMarginStart(Ui.dp(this, 6));
+        r.addView(v, lp);
+        return r;
     }
 
     @Override

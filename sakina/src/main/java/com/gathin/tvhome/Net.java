@@ -10,7 +10,9 @@ import org.json.JSONObject;
 final class Net {
     private Net() {}
 
-    static JSONObject json(String url) throws Exception {
+    static JSONObject json(String url) throws Exception { return new JSONObject(text(url)); }
+
+    static String text(String url) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(15000);
         c.setReadTimeout(15000);
@@ -20,9 +22,9 @@ final class Net {
             StringBuilder sb = new StringBuilder();
             try (BufferedReader r = new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
                 String l;
-                while ((l = r.readLine()) != null) sb.append(l);
+                while ((l = r.readLine()) != null) sb.append(l).append('\n');
             }
-            return new JSONObject(sb.toString());
+            return sb.toString();
         } finally {
             c.disconnect();
         }

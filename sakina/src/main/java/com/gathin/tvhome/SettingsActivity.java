@@ -69,6 +69,16 @@ public class SettingsActivity extends Activity {
                 .putExtra("at", System.currentTimeMillis() + Adhan.REMIND_MS)));
         row(T.VERSE, onOff(p().getBoolean("verse", true)), () -> flip("verse", true));
         row(T.HIDE, onOff(p().getBoolean("hide", true)), () -> flip("hide", true));
+        row(T.IDLE_WEATHER, onOff(p().getBoolean("idle_weather", true)), () -> flip("idle_weather", true));
+        row(T.IDLE_STOCKS, onOff(Market.on(this, false)), () -> market(false));
+        if (Market.on(this, false)) row(T.STOCK_LIST, names(false), () -> symbols(false));
+        row(T.IDLE_CRYPTO, onOff(Market.on(this, true)), () -> market(true));
+        if (Market.on(this, true)) row(T.CRYPTO_LIST, names(true), () -> symbols(true));
+        String news = News.name(this);
+        row(T.IDLE_NEWS, news == null ? onOff(false) : news, () -> {
+            News.next(this);
+            draw();
+        });
         row(T.AWAKE, onOff(p().getBoolean("awake", true)), () -> {
             flip("awake", true);
             Ui.awake(this);
@@ -102,6 +112,45 @@ public class SettingsActivity extends Activity {
         p().edit().putBoolean(key, !p().getBoolean(key, def)).apply();
         Adhan.schedule(this);
         draw();
+    }
+
+    private void market(boolean crypto) {
+        flip(crypto ? "crypto" : "stocks", false);
+        if (Market.on(this, crypto)) Market.refresh(this, true, () -> {});
+    }
+
+    private String names(boolean crypto) {
+        List<String> out = new ArrayList<>();
+        for (String s : Market.list(this, crypto)) out.add(Market.name(this, s));
+        String t = String.join(Prefs.arabic(this) ? "، " : ", ", out);
+        return t.length() > 46 ? t.substring(0, 45) + "…" : t;
+    }
+
+    private void symbols(boolean crypto) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        e.setTextDirection(android.view.View.TEXT_DIRECTION_LTR);
+        e.setText(Market.typed(Market.list(this, crypto)));
+        e.setSelection(e.length());
+        new AlertDialog.Builder(this).setTitle((crypto ? T.CRYPTO_LIST : T.STOCK_LIST).in(this)).setMessage(T.LIST_HINT.in(this)).setView(e)
+                .setPositiveButton(T.SAVE.in(this), (d, w) -> {
+                    String k = crypto ? "crypto" : "stocks";
+                    List<String> l = Market.parse(e.getText().toString(), crypto);
+                    p().edit().putString(k + "_list", Market.typed(l)).remove(k + "_data").remove(k + "_at").apply();
+                    draw();
+                    Market.refresh(this, true, () -> missing(crypto, l));
+                })
+                .setNegativeButton(T.CANCEL.in(this), null).show();
+    }
+
+    /** Says which symbols nobody knows; stays quiet when no price came at all (no internet). */
+    private void missing(boolean crypto, List<String> l) {
+        if (isDestroyed() || !l.equals(Market.list(this, crypto))) return;
+        List<String> none = new ArrayList<>(l);
+        for (Market.Quote q : Market.quotes(this, crypto)) none.remove(q.symbol);
+        if (none.isEmpty() || none.size() == l.size()) return;
+        Toast.makeText(this, String.format(java.util.Locale.ROOT, T.NO_PRICE.in(this), Market.typed(none)), Toast.LENGTH_LONG).show();
     }
 
     private String unitName(String u) {
