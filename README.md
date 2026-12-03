@@ -6,7 +6,7 @@ Two apps in one install for Fire TV (Fire OS 6 or newer; not Vega OS) and Androi
   reminder 10 minutes before each prayer, and only the apps you add.
 - **Behemoth** – an IPTV player. It comes with no channels, movies or subscriptions; add your own playlist or login.
 
-**Download:** https://github.com/KalloudaR/sakina-behemoth/releases/latest/download/Sakina-Behemoth.apk
+**Download:** https://github.com/KalloudaR/sakina-behemoth/releases/latest/download/Sakina-Behemoth.apk · Downloader code **9130368**
 
 Installing over Behemoth keeps its settings. If you already have the separate Sakina app, uninstall that one so the adhan
 does not play twice. On Fire TV, the Amazon home screen keeps the Home button.
