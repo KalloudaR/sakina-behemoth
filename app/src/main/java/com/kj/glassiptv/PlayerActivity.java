@@ -33,7 +33,10 @@ import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.ExoPlayer;
 import android.util.Log;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 import androidx.media3.extractor.DefaultExtractorsFactory;
+import androidx.media3.extractor.Extractor;
+import androidx.media3.extractor.ts.TsExtractor;
 import androidx.media3.extractor.ts.DefaultTsPayloadReaderFactory;
 import androidx.media3.ui.PlayerView;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -195,9 +198,55 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                 && Providers.prefs(this, prov).getInt(Prefs.MAX_CONNS, 0) == 1;
     }
 
+    /** The picture comes from the recording that is running, not from a stream of its own. */
+    private boolean following;
+
+    /** The channel being recorded, if its picture can be shown from the recording; otherwise null. */
+    private Channel recordedChannel() {
+        Recorder.Rec r = RecordService.active();
+        if (r == null || r.url.toLowerCase(Locale.ROOT).contains(".m3u8")) return null;
+        return repo.byId(r.channelId);
+    }
+
+    /** To be watched as soon as the recording has stopped. */
+    private Channel afterRecording;
+    private android.app.AlertDialog recordingAsk;
+
+    /**
+     * The recording has the plan's only stream: keep it, or stop it and watch {@code want}?
+     * Asked when a recording takes over from another channel, and when another channel is chosen meanwhile.
+     */
+    private void askRecording(Channel want, boolean starting) {
+        Recorder.Rec r = RecordService.active();
+        if (r == null || isFinishing()) return;
+        if (recordingAsk != null) recordingAsk.dismiss();
+        android.app.AlertDialog d = new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("●  Recording " + r.channelName + " until " + Fmt.hm(this, r.recordUntil()))
+                .setMessage("Your plan allows 1 stream at a time, so only the channel being recorded can be watched meanwhile.")
+                .setPositiveButton("Keep recording", null)
+                .setNegativeButton("■ Stop it, watch " + want.name, (x, w) -> {
+                    Recorder.Rec now = RecordService.active();
+                    if (now == null || now.id != r.id) return;  // ended while this was open
+                    afterRecording = want;
+                    Recorder.cancel(this, now.id);
+                    note("Stopping the recording – what was recorded is kept in Recordings", false);
+                })
+                .create();
+        recordingAsk = d;
+        d.setOnDismissListener(x -> {
+            if (recordingAsk == d) recordingAsk = null;
+        });
+        d.show();
+        // Whoever is not there to answer keeps the recording.
+        if (starting) h.postDelayed(() -> {
+            if (d.isShowing()) d.dismiss();
+        }, 30_000);
+    }
+
     private void showRecordingStatus() {
         Recorder.Rec r = RecordService.active();
         if (r == null) return;
+        if (recordedChannel() != null) return;  // its picture is shown instead
         if (vis(guide) || vis(menu) || vis(panel)) {  // the card would cover them
             hideStatus();
             return;
@@ -217,12 +266,30 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     public void onRecordingChanged(Recorder.Rec active) {
         if (!started) return;
         if (active != null && recordingBlocksLive()) {
-            h.removeCallbacks(connect);
-            releasePlayer();
-            showRecordingStatus();
-        } else if (active == null) {
+            Channel c = recordedChannel();
+            if (c == null) {
+                h.removeCallbacks(connect);
+                releasePlayer();
+                showRecordingStatus();
+            } else if (!following || cur == null || !cur.id.equals(c.id)) {
+                if (cur == null || cur.id.equals(c.id)) {
+                    note("●  Recording " + active.channelName + " until " + Fmt.hm(this, active.recordUntil()), false);
+                }
+                hideStatus();
+                pv.setKeepContentOnPlayerReset(true);  // the last picture stays until the recording's begins
+                if (cur != null) prepare(cur);
+                else play(c);
+            }
+        } else if (active == null && (following || player == null && !yielded || "rec".equals(status.getTag()))) {
+            // Otherwise live TV went on beside the recording, and still does.
             hideStatus();
-            if (cur != null) prepare(cur);
+            if (recordingAsk != null) recordingAsk.dismiss();
+            pv.setKeepContentOnPlayerReset(true);
+            Channel want = afterRecording;
+            afterRecording = null;
+            following = false;
+            if (want != null) play(want);
+            else if (cur != null) prepare(cur);
         }
         if (vis(guide)) grid.refresh();
     }
@@ -348,6 +415,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         // one-connection plans refuse or stall overlapping streams.
         pausedAt = SystemClock.uptimeMillis();
         started = false;
+        if (recordingAsk != null) recordingAsk.dismiss();
+        afterRecording = null;
         h.removeCallbacks(tick);
         h.removeCallbacks(watchdog);
         h.removeCallbacks(connect);
@@ -490,6 +559,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                 stateSince = SystemClock.uptimeMillis();
                 if (state == Player.STATE_READY) {
                     retries = 0;
+                    pv.setKeepContentOnPlayerReset(false);
                     if (player != null && player.getPlayWhenReady()) hideStatus();  // a picture is showing: no message is left over
                 } else if (state == Player.STATE_ENDED) {
                     retry(null);
@@ -541,9 +611,12 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private void connectNow() {
         if (player == null || cur == null || !started) return;
         if (recordingBlocksLive()) {
-            showRecordingStatus();
+            Channel c = recordedChannel();
+            if (c == null) showRecordingStatus();
+            else follow(c);
             return;
         }
+        following = false;
         if ("rec".equals(status.getTag())) hideStatus();  // it ended while another screen was in front
         IpadServer.tvTakes(this, cur.prov);
         IpadServer.tvYield = yieldToIpad;
@@ -557,8 +630,42 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         renderedAt = stateSince = SystemClock.uptimeMillis();
     }
 
+    /** Shows the channel being recorded from the recording's file. */
+    private void follow(Channel c) {
+        if (IpadServer.tvYield == yieldToIpad) {  // closing this picture would not free the connection
+            IpadServer.tvYield = null;
+            IpadServer.tvOn = null;
+        }
+        if (!cur.id.equals(c.id)) {
+            prev = cur;
+            cur = c;
+            showBanner();
+            askRecording(prev, true);
+            if (vis(panel)) ca.notifyItemRangeChanged(0, ca.getItemCount(), "dyn");
+            if (vis(guide)) grid.invalidate();
+        }
+        if ("rec".equals(status.getTag())) hideStatus();
+        following = true;
+        pv.setResizeMode(PictureSize.resizeMode(PictureSize.get(this, c.id)));
+        player.setMediaSource(new ProgressiveMediaSource.Factory(RecordingDataSource.factory(c.id),
+                () -> new Extractor[]{new TsExtractor()})
+                .createMediaSource(MediaItem.fromUri(RecordingDataSource.URI)));
+        player.prepare();
+        player.play();
+        renderedAt = stateSince = SystemClock.uptimeMillis();
+    }
+
     private void play(Channel c) {
         if (c == null) return;
+        Recorder.Rec rec = RecordService.active();
+        Channel on = recordedChannel();
+        if (following && started && on != null && cur != null && cur.id.equals(on.id) && player != null
+                && (rec.provider.isEmpty() || rec.provider.equals(c.prov))
+                && Providers.prefs(this, c.prov).getInt(Prefs.MAX_CONNS, 0) == 1) {
+            showBanner();
+            if (!c.id.equals(on.id)) askRecording(c, false);
+            return;
+        }
         if (cur != null && !cur.id.equals(c.id)) prev = cur;
         cur = c;
         retries = 0;
@@ -622,7 +729,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     /** A stream that never starts on a 1-connection plan usually means the connection is taken. */
     private void explainStall() {
         final Channel c = cur;
-        if (c == null) return;
+        if (c == null || following) return;
         repo.checkConnections(c.prov, (active, max) -> {
             Log.w(TAG, "connections in use " + active + " of " + max);
             if (cur != c || max <= 0 || active < max) return;
@@ -647,6 +754,15 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
 
     private void retry(PlaybackException e) {
         if (cur == null || !started) return;
+        if (following) {
+            Log.w(TAG, "following the recording: " + (e == null ? "its end" : e.getErrorCodeName()));
+            // The recording ended or went on in another file.
+            if (retries++ < 20) h.postDelayed(() -> {
+                if (player != null && started) prepare(cur);
+            }, 500);
+            else showRetryStatus(cur.name + " is recording, but its picture can't be shown right now.");
+            return;
+        }
         Log.w(TAG, "retry " + (retries + 1) + ": " + (e == null ? "stream ended" : e.getErrorCodeName()));
         if (retries < 4) {
             retries++;
@@ -701,7 +817,9 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             showStatus("❚❚  Paused");
         } else {
             hideStatus();
-            prepare(cur);
+            // A recording goes on from where it was paused; live TV from now.
+            if (following && player.getPlaybackState() == Player.STATE_READY) player.play();
+            else prepare(cur);
         }
     }
 
@@ -958,7 +1076,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private void fillBanner() {
         if (cur == null) return;
         long now = System.currentTimeMillis();
-        bName.setText(cur.number + "   " + cur.name + provLabel(cur));
+        bName.setText(cur.number + "   " + cur.name + provLabel(cur) + (following && RecordService.active() != null ? "   ●  REC" : ""));
         loadLogo(bLogo, cur.logo);
         Programme p = repo.epg.now(cur, now), nx = repo.epg.next(cur, now);
         if (p != null) {

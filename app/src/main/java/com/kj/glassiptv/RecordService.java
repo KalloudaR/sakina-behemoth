@@ -38,6 +38,8 @@ public class RecordService extends Service {
     private static final Handler main = new Handler(Looper.getMainLooper());
 
     private volatile boolean stop;
+    /** When data began to arrive and how much the file held then: how fast the channel sends. */
+    private static volatile long firstAt, firstBytes;
     /** The next recording, waiting for this one to end, and when this one ends early to make room for it. */
     private volatile long queued, cutAt = Long.MAX_VALUE;
     private static volatile long deleteId;
@@ -47,6 +49,13 @@ public class RecordService extends Service {
 
     static Recorder.Rec active() {
         return active;
+    }
+
+    /** 0 until a few seconds are recorded. */
+    static long bytesPerSecond() {
+        Recorder.Rec r = active;
+        long ms = System.currentTimeMillis() - firstAt;
+        return r == null || firstAt == 0 || ms < 3000 ? 0 : Math.max(0, r.bytes - firstBytes) * 1000 / ms;
     }
 
     static void deleteWhenStopped(long id) {
@@ -128,6 +137,7 @@ public class RecordService extends Service {
         stop = false;
         queued = 0;
         cutAt = Long.MAX_VALUE;
+        firstAt = 0;
         active = r;
         String tv = IpadServer.tvOn;
         IpadServer.tvTakes(this, "*");  // the recording needs the connection; what the TV shows is unchanged
@@ -168,10 +178,15 @@ public class RecordService extends Service {
                             f = new File(next.path);
                             out = new FileOutputStream(f, true);
                             r = next;
+                            firstAt = 0;
                             active = r;
                             announce(r);
                         }
                         out.write(buf, 0, n);
+                        if (firstAt == 0) {
+                            firstBytes = r.bytes;
+                            firstAt = System.currentTimeMillis();
+                        }
                         r.bytes += n;
                         if (System.currentTimeMillis() - lastSave > 30_000) {
                             lastSave = System.currentTimeMillis();

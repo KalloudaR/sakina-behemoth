@@ -11,8 +11,8 @@ android {
         // Fire TV Stick 4K (Fire OS 6) is Android 7.1 = API 25.
         minSdk 25
         targetSdk 34
-        versionCode 1006
-        versionName '1.1.1 (Behemoth 1.6.1, Sakina 5.2)'
+        versionCode 1008
+        versionName '1.1.3 (Behemoth 1.6.3, Sakina 5.2)'
     }
 
     buildTypes {
