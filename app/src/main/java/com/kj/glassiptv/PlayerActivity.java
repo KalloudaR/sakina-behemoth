@@ -205,6 +205,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         showStatus("●  Recording " + r.channelName + " until " + Fmt.hm(this, r.recordUntil())
                 + "\nYour plan allows 1 stream at a time, so live TV is paused until it finishes."
                 + "\n\n☰ → Stop recording to watch now, or ☰ → Recordings.");
+        status.setTag("rec");
     }
 
     /** Shows or hides the recording card as the guide and the menus close and open. */
@@ -489,7 +490,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                 stateSince = SystemClock.uptimeMillis();
                 if (state == Player.STATE_READY) {
                     retries = 0;
-                    if (status.getTag() != null) hideStatus();
+                    if (player != null && player.getPlayWhenReady()) hideStatus();  // a picture is showing: no message is left over
                 } else if (state == Player.STATE_ENDED) {
                     retry(null);
                 }
@@ -543,6 +544,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             showRecordingStatus();
             return;
         }
+        if ("rec".equals(status.getTag())) hideStatus();  // it ended while another screen was in front
         IpadServer.tvTakes(this, cur.prov);
         IpadServer.tvYield = yieldToIpad;
         pv.setResizeMode(PictureSize.resizeMode(PictureSize.get(this, cur.id)));
