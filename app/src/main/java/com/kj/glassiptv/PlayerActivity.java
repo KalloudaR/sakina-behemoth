@@ -79,6 +79,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private final StringBuilder digits = new StringBuilder();
     private String pendingGroup;
     private long groupKeyAt;
+    private long leftAt;  // when ◀ opened the channel list: a quick second ◀ opens the ☰ menu
     private int swallowUp = -1;
     private static final String TAG = "GlassIPTV";
     private long stateSince, renderedAt;
@@ -936,6 +937,15 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                 if (first) toggleFav(focused);
                 return true;
             }
+            if (first) {
+                boolean again = k == KeyEvent.KEYCODE_DPAD_LEFT && SystemClock.uptimeMillis() - leftAt < 1200;
+                leftAt = 0;
+                if (again) {
+                    swallowUp = k;
+                    showMenu();
+                    return true;
+                }
+            }
             bumpPanel();
             return super.dispatchKeyEvent(e);
         }
@@ -962,7 +972,10 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (first) showPanel();
+                if (first) {
+                    showPanel();
+                    if (k == KeyEvent.KEYCODE_DPAD_LEFT) leftAt = SystemClock.uptimeMillis();
+                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
             case KeyEvent.KEYCODE_GUIDE:
@@ -1297,7 +1310,13 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                     openGroup(vh.g);
                     return true;
                 }
-                if (k == KeyEvent.KEYCODE_DPAD_LEFT) return true;
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT) {  // nothing further left: ◀ opens the ☰ menu
+                    if (e.getRepeatCount() == 0) {
+                        swallowUp = k;
+                        showMenu();
+                    }
+                    return true;
+                }
                 if (k == KeyEvent.KEYCODE_DPAD_UP && p == 0) {
                     focusPos(groupsRv, getItemCount() - 1);
                     return true;
