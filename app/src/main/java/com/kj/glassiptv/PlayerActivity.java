@@ -79,7 +79,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private final StringBuilder digits = new StringBuilder();
     private String pendingGroup;
     private long groupKeyAt;
-    private long leftAt;  // when ◀ opened the channel list: a quick second ◀ opens the ☰ menu
+    private long leftAt;
+    private Intro intro;  // the fire intro while it plays; live TV starts when it ends  // when ◀ opened the channel list: a quick second ◀ opens the ☰ menu
     private int swallowUp = -1;
     private static final String TAG = "GlassIPTV";
     private long stateSince, renderedAt;
@@ -187,6 +188,12 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         repo.addListener(this);
         RecordService.addListener(this);
         Recorder.rearmAll(this);
+        if (b == null && repo.configured() && Intro.on(this)) intro = new Intro(this, this::afterIntro);
+    }
+
+    private void afterIntro() {
+        intro = null;
+        if (started) begin();
     }
 
     /** A 1-connection plan can't record and play live at the same time. */
@@ -397,6 +404,11 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         }
         repo.start();
         if (cur == null) cur = pickInitial();
+        if (intro == null) begin();
+    }
+
+    private void begin() {
+        if (cur == null) cur = pickInitial();
         if (cur != null) {
             prepare(cur);
             showBanner();
@@ -430,6 +442,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         syncProvider();
         if (!started && repo.configured()) {
             started = true;
+            if (intro != null) return;
             if (cur == null) cur = pickInitial();
             if (cur != null) prepare(cur);
             h.removeCallbacks(tick);
@@ -441,6 +454,10 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
 
     @Override
     protected void onStop() {
+        if (intro != null) {
+            intro.cancel();
+            intro = null;
+        }
         super.onStop();
         started = false;
         h.removeCallbacks(tick);
@@ -484,7 +501,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         if (upd == null) upd = pickInitial();
         boolean changed = upd != null && (cur == null || !cur.url.equals(upd.url));
         cur = upd;
-        if (started && changed) {
+        if (started && changed && intro == null) {
             hideStatus();
             prepare(cur);
             showBanner();
@@ -891,6 +908,13 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             swallowUp = -1;
         } else if (k == swallowUp) {
             if (!down) swallowUp = -1;
+            return true;
+        }
+        if (intro != null) {  // any button skips the intro
+            if (first) {
+                swallowUp = k;
+                intro.end();
+            }
             return true;
         }
 
@@ -1580,6 +1604,11 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                 releasePlayer();  // a new player measures afresh
                 prepare(cur);
             }
+        });
+        addMenu("Intro at start: " + (Intro.on(this) ? "on" : "off"), () -> {
+            boolean on = !Intro.on(this);
+            Intro.set(this, on);
+            note(on ? "The fire intro plays when Behemoth starts – any button skips it" : "Intro off – Behemoth starts straight on TV", false);
         });
         addMenu("iPad & phone" + (IpadServer.enabled(this) ? ": on" : "") + "   ›", this::showIpadMenu);
         if (repo.combined()) addMenu("Settings   ›", this::showSettingsMenu);
