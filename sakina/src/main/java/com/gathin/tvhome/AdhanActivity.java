@@ -24,7 +24,7 @@ import java.util.Locale;
 
 /** A card over whatever is on, with the adhan; other sound pauses until it ends. */
 public class AdhanActivity extends Activity {
-    private static final int REMIND_PLAY_MS = 10_000;
+    private static final int REMIND_PLAY_MS = 12_500;  // to the end of the first phrase (13.5 s into the recording)
     private final Handler handler = new Handler(Looper.getMainLooper());
     private MediaPlayer player;
     private AudioManager audio;
@@ -73,9 +73,9 @@ public class AdhanActivity extends Activity {
             if (remind) {
                 // Past the quiet opening of the recording.
                 player.seekTo(1000);
-                for (int k = 0; k <= 20; k++) {
+                for (int k = 0; k <= 20; k++) {  // a short fade over the echo, after the voice has stopped
                     float v = 1 - k / 20f;
-                    handler.postDelayed(() -> { if (player != null) player.setVolume(v, v); }, REMIND_PLAY_MS - 2000 + k * 100);
+                    handler.postDelayed(() -> { if (player != null) player.setVolume(v, v); }, REMIND_PLAY_MS - 600 + k * 30);
                 }
                 handler.postDelayed(this::finish, REMIND_PLAY_MS);
             }
