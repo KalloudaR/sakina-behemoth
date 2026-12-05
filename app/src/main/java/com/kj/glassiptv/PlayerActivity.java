@@ -45,6 +45,8 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.bumptech.glide.Glide;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 
@@ -70,6 +72,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private Channel cur, prev, focused;
     private String curGroup;
     private List<String> groupList = new ArrayList<>();
+    private java.util.Set<String> hidG = new HashSet<>();  // groups hidden with "Hide & reorder groups"
+    private List<Channel> allSrc, allCache;               // "All channels" without the hidden groups
     private List<Channel> panelList = new ArrayList<>();
     private final GroupAdapter ga = new GroupAdapter();
     private final ChannelAdapter ca = new ChannelAdapter();
@@ -92,7 +96,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private final Runnable hideNote = () -> note.setVisibility(View.GONE);
     private final Runnable tuneDigits = this::tuneDigits;
     private final Runnable applyGroup = () -> {
-        if (pendingGroup != null && !pendingGroup.equals(curGroup) && !isLibrary(pendingGroup)) setGroup(pendingGroup, false);
+        if (pendingGroup != null && !pendingGroup.equals(curGroup) && !isLibrary(pendingGroup) && !G_EDIT.equals(pendingGroup)) setGroup(pendingGroup, false);
     };
     private final Runnable tick = new Runnable() {
         @Override
@@ -185,6 +189,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
 
         recent = new RecentStrip(this, repo, this::play);
         curGroup = sp.getString(Prefs.GROUP, Repo.G_ALL);
+        loadHidden();
         repo.addListener(this);
         RecordService.addListener(this);
         Recorder.rearmAll(this);
@@ -482,12 +487,13 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         sp = Prefs.get(this);
         cur = prev = focused = null;
         curGroup = sp.getString(Prefs.GROUP, Repo.G_ALL);
+        loadHidden();
     }
 
     private Channel pickInitial() {
         Channel c = repo.byId(sp.getString(Prefs.LAST, ""));
         if (c != null) return c;
-        List<Channel> l = repo.group(curGroup);
+        List<Channel> l = chans(curGroup);
         if (!l.isEmpty()) return l.get(0);
         return repo.channels.isEmpty() ? null : repo.channels.get(0);
     }
@@ -842,7 +848,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     }
 
     private List<Channel> zapList() {
-        List<Channel> l = repo.group(curGroup);
+        List<Channel> l = chans(curGroup);
         if (l.isEmpty() || (cur != null && indexOf(l, cur) < 0)) l = repo.channels;
         return l;
     }
@@ -1157,13 +1163,14 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
 
     // ------------------------------------------------------------------ channel list panel
 
-    static final String G_MOVIES = "🎬  Movies", G_SERIES = "📺  Series", G_STREAM = "▶  Streaming apps & search";
+    static final String G_MOVIES = "🎬  Movies", G_SERIES = "📺  Series", G_STREAM = "▶  Streaming apps & search", G_EDIT = "✎  Hide & reorder groups";
 
     private static boolean isLibrary(String g) {
         return G_MOVIES.equals(g) || G_SERIES.equals(g) || G_STREAM.equals(g);
     }
 
-    private List<String> buildGroupList() {
+    /** Every group, before hiding and reordering. */
+    private List<String> allGroups() {
         List<String> l = new ArrayList<>(repo.groupNames());
         l.add(0, G_STREAM);
         if (Vod.supported(this)) {
@@ -1171,6 +1178,37 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             l.add(0, G_MOVIES);
         }
         return l;
+    }
+
+    private List<String> buildGroupList() {
+        loadHidden();
+        List<String> l = GroupEdit.arrange(this, GroupEdit.LIVE, allGroups());
+        l.add(G_EDIT);
+        return l;
+    }
+
+    private void loadHidden() {
+        hidG = GroupEdit.hidden(this, GroupEdit.LIVE);
+        allSrc = allCache = null;
+    }
+
+    /** A group's channels; "All channels" leaves out the hidden groups. */
+    private List<Channel> chans(String g) {
+        List<Channel> l = repo.group(g);
+        if (!Repo.G_ALL.equals(g) || hidG.isEmpty()) return l;
+        if (l != allSrc) {
+            ArrayList<Channel> f = new ArrayList<>(l.size());
+            for (Channel c : l) if (!hidG.contains(c.group)) f.add(c);
+            allCache = f;
+            allSrc = l;
+        }
+        return allCache;
+    }
+
+    private void editGroups() {
+        hidePanel();
+        hideMenu();
+        GroupEdit.open(this, GroupEdit.LIVE, "channel groups", allGroups(), Collections.singleton(Repo.G_ALL), this::showPanel);
     }
 
     private void openStreaming() {
@@ -1211,7 +1249,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private void setGroup(String g, boolean focusChannels) {
         curGroup = g;
         sp.edit().putString(Prefs.GROUP, g).apply();
-        panelList = new ArrayList<>(repo.group(g));
+        panelList = new ArrayList<>(chans(g));
         ca.notifyDataSetChanged();
         if (panelList.isEmpty()) {
             groupTitle.setText(Repo.G_FAV.equals(g) ? "No favorites yet – press ☰ on a channel to add it" : g + " is empty");
@@ -1230,6 +1268,10 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         if (g == null) return;
         if (G_STREAM.equals(g)) {
             openStreaming();
+            return;
+        }
+        if (G_EDIT.equals(g)) {
+            editGroups();
             return;
         }
         if (isLibrary(g)) {
@@ -1359,7 +1401,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             String g = groupList.get(pos);
             vh.g = g;
             vh.name.setText(g);
-            vh.count.setText(isLibrary(g) ? "›" : String.valueOf(repo.group(g).size()));
+            vh.count.setText(G_EDIT.equals(g) ? "" : isLibrary(g) ? "›" : String.valueOf(chans(g).size()));
             vh.itemView.setActivated(g.equals(curGroup));
         }
 
@@ -1479,7 +1521,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         hidePanel();
         hideBannerNow();
         hideMenu();
-        List<Channel> l = repo.group(curGroup);
+        List<Channel> l = chans(curGroup);
         if (l.isEmpty() || indexOf(l, focus) < 0) l = zapList();
         if (l.isEmpty()) return;
         guide.setVisibility(View.VISIBLE);
@@ -1560,6 +1602,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         }
         addMenu("TV Guide", this::showGuide);
         addMenu("Channel list", this::showPanel);
+        addMenu("Hide & reorder groups", this::editGroups);
         if (Vod.supported(this)) {
             addMenu("Movies", () -> openLibrary(false));
             addMenu("Series", () -> openLibrary(true));

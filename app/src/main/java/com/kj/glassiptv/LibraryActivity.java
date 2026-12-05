@@ -26,18 +26,22 @@ import com.bumptech.glide.Glide;
 
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 /** Movies or Series: categories on the left, a poster grid on the right, search on top. */
 public class LibraryActivity extends Activity {
     static final String EXTRA_SERIES = "series";
     private static final int SPAN = 5;
-    private static final String C_CONTINUE = "Continue watching", C_RECENT = "Recently added", C_ALL = "All";
+    private static final String C_CONTINUE = "Continue watching", C_RECENT = "Recently added", C_ALL = "All", C_EDIT = "✎  Hide & reorder categories";
 
     private boolean isSeries;
     private Vod.Library lib;
     private final List<String> catList = new ArrayList<>();
     private List<Vod.Item> shown = new ArrayList<>();
+    private Set<String> hid = Collections.emptySet();  // categories hidden with "Hide & reorder"
+    private List<Vod.Item> visAll;                    // everything but the hidden categories
     private String curCat;
     private String query = "";
 
@@ -50,7 +54,7 @@ public class LibraryActivity extends Activity {
     private long catKeyAt;
     private String pendingCat;
     private final Runnable applyCat = () -> {
-        if (pendingCat != null && !pendingCat.equals(curCat)) showCat(pendingCat);
+        if (pendingCat != null && !pendingCat.equals(curCat) && !C_EDIT.equals(pendingCat)) showCat(pendingCat);
     };
     private final Runnable applySearch = this::runSearch;
     private final Runnable newer = this::takeNewer;
@@ -157,13 +161,50 @@ public class LibraryActivity extends Activity {
         }
     }
 
+    private String kind() {
+        return isSeries ? GroupEdit.SERIES : GroupEdit.MOVIES;
+    }
+
+    /** Every category, before hiding and reordering. */
+    private List<String> allCats() {
+        List<String> l = new ArrayList<>();
+        l.add(C_CONTINUE);
+        l.add(C_RECENT);
+        l.add(C_ALL);
+        l.addAll(lib.cats.keySet());
+        return l;
+    }
+
     private void buildCats() {
         catList.clear();
-        if (!continueList().isEmpty()) catList.add(C_CONTINUE);
-        catList.add(C_RECENT);
-        catList.add(C_ALL);
-        catList.addAll(lib.cats.keySet());
+        catList.addAll(GroupEdit.arrange(this, kind(), allCats()));
+        if (continueList().isEmpty()) catList.remove(C_CONTINUE);
+        catList.add(C_EDIT);
+        hid = GroupEdit.hidden(this, kind());
+        if (hid.isEmpty()) visAll = lib.all;
+        else {
+            visAll = new ArrayList<>();
+            for (Vod.Item it : lib.all) if (!hid.contains(it.cat)) visAll.add(it);
+        }
         ca.notifyDataSetChanged();
+    }
+
+    private void editCats() {
+        GroupEdit.open(this, kind(), isSeries ? "series categories" : "movie categories", allCats(),
+                Collections.singleton(C_ALL), () -> {
+                    String keep = curCat;
+                    buildCats();
+                    curCat = null;
+                    showCat(catList.contains(keep) ? keep : catList.get(0));
+                    focusCat();
+                });
+    }
+
+    private List<Vod.Item> visible(List<Vod.Item> l) {
+        if (hid.isEmpty()) return l;
+        List<Vod.Item> out = new ArrayList<>();
+        for (Vod.Item it : l) if (!hid.contains(it.cat)) out.add(it);
+        return out;
     }
 
     private List<Vod.Item> continueList() {
@@ -178,8 +219,8 @@ public class LibraryActivity extends Activity {
 
     private List<Vod.Item> itemsFor(String cat) {
         if (C_CONTINUE.equals(cat)) return continueList();
-        if (C_RECENT.equals(cat)) return Vod.recentlyAdded(lib, 200);
-        if (C_ALL.equals(cat)) return lib.all;
+        if (C_RECENT.equals(cat)) return Vod.recentlyAdded(visAll, 200);
+        if (C_ALL.equals(cat)) return visAll;
         List<Vod.Item> l = lib.cats.get(cat);
         return l == null ? new ArrayList<>() : l;
     }
@@ -209,7 +250,7 @@ public class LibraryActivity extends Activity {
             showCat(c);
             return;
         }
-        shown = Vod.search(lib, q);
+        shown = visible(Vod.search(lib, q));
         pa.notifyDataSetChanged();
         gridRv.scrollToPosition(0);
         catTitle.setText("Search “" + q + "”   ·   " + shown.size() + " found");
@@ -348,7 +389,7 @@ public class LibraryActivity extends Activity {
             String c = catList.get(pos);
             vh.c = c;
             vh.name.setText(c);
-            vh.count.setText(C_RECENT.equals(c) ? "" : String.valueOf(itemsFor(c).size()));
+            vh.count.setText(C_RECENT.equals(c) || C_EDIT.equals(c) ? "" : String.valueOf(itemsFor(c).size()));
             vh.itemView.setActivated(query.isEmpty() && c.equals(curCat));
         }
 
@@ -361,6 +402,10 @@ public class LibraryActivity extends Activity {
     private void openCat(String c) {
         h.removeCallbacks(applyCat);
         if (c == null) return;
+        if (C_EDIT.equals(c)) {
+            editCats();
+            return;
+        }
         if (!c.equals(curCat) || !query.isEmpty()) showCat(c);
         if (!shown.isEmpty()) focusGrid(0);
     }

@@ -444,8 +444,12 @@ final class Vod {
     }
 
     static List<Item> recentlyAdded(Library lib, int n) {
+        return recentlyAdded(lib.all, n);
+    }
+
+    static List<Item> recentlyAdded(List<Item> all, int n) {
         PriorityQueue<Item> q = new PriorityQueue<>(n + 1, (a, b) -> Long.compare(a.added, b.added));
-        for (Item it : lib.all) {
+        for (Item it : all) {
             if (q.size() < n) q.add(it);
             else if (q.peek().added < it.added) {
                 q.poll();
