@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Where Update.java looks for a newer version. tools:keep stops the release build dropping these (read by name). -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@string/update_url,@string/update_asset">
+    <string name="update_url" translatable="false">https://api.github.com/repos/KalloudaR/sakina-behemoth/releases/latest</string>
+    <string name="update_asset" translatable="false">Sakina-Behemoth.apk</string>
+</resources>

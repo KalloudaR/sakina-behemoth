@@ -83,6 +83,7 @@ public class SettingsActivity extends Activity {
             flip("awake", true);
             Ui.awake(this);
         });
+        row(T.UPDATES, Update.num(Update.have(this)), () -> Update.check(this, true, Prefs.arabic(this)));
         TextView credit = Ui.text(this, T.PHOTO.in(this) + ": Wajahat Mahmood, CC BY-SA 2.0, Wikimedia Commons", 11, 0x99FFFFFF);
         credit.setPadding(0, Ui.dp(this, 8), 0, 0);
         list.addView(credit);

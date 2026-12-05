@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         arabic = Prefs.arabic(this);
+        if (b == null) handler.postDelayed(() -> Update.auto(this, Prefs.arabic(this)), 15_000);  // a newer version on GitHub
         FrameLayout root = Ui.page(this, false);
         ui = new FrameLayout(this);
         ui.setClipChildren(false);

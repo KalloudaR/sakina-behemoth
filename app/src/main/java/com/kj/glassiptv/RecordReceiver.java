@@ -17,6 +17,7 @@ public class RecordReceiver extends BroadcastReceiver {
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())) {
             Recorder.rearmAll(c);
             if (IpadServer.enabled(c)) IpadService.start(c);
+            if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())) Update.reopen(c);
         }
     }
 }

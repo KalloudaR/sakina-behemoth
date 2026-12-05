@@ -194,6 +194,10 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         RecordService.addListener(this);
         Recorder.rearmAll(this);
         if (b == null && repo.configured() && Intro.on(this)) intro = new Intro(this, this::afterIntro);
+        // A newer version on GitHub: ask, but not while recording (installing restarts the app).
+        if (b == null) h.postDelayed(() -> {
+            if (!isFinishing() && RecordService.active() == null) Update.auto(this, false);
+        }, 15_000);
     }
 
     private void afterIntro() {
@@ -1656,6 +1660,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         addMenu("iPad & phone" + (IpadServer.enabled(this) ? ": on" : "") + "   ›", this::showIpadMenu);
         if (repo.combined()) addMenu("Settings   ›", this::showSettingsMenu);
         else addMenu("Settings", () -> openSettings(Providers.active(this)));
+        addMenu("Check for updates   (you have " + Update.num(Update.have(this)) + ")", () -> Update.check(this, true, false));
         addMenu("Exit", this::finish);
         openMenu(0);
     }

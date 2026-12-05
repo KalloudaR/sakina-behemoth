@@ -18,7 +18,8 @@ To find your approximate location it asks ipwho.is, geojs.io and ipapi.co, which
 search come from open-meteo.com. Stocks (Yahoo Finance, or CNBC), crypto (CoinGecko, or Coinbase) and news (BBC, Al Jazeera
 or NPR) are off until you turn them on in Settings; nothing is asked of those services before that. There are no ads
 and no tracking. Behemoth connects to the provider you enter, and to
-themoviedb.org only if you add your own key.
+themoviedb.org only if you add your own key. Every 6 hours or so the app also asks GitHub (api.github.com) whether a
+newer version is out, and asks you before installing it.
 
 ## Building
 

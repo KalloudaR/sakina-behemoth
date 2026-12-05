@@ -40,6 +40,7 @@ enum T {
     CRYPTO_LIST("Crypto to show", "العملات المعروضة"),
     LIST_HINT("Up to 6, with commas. Empty for the usual ones.", "حتى 6، بفواصل. اتركه فارغًا للقائمة المعتادة."),
     SAVE("Save", "حفظ"),
+    UPDATES("Check for updates", "البحث عن تحديثات"),
     NO_PRICE("No price found for %s", "لا يوجد سعر لـ %s"),
     IDLE_NEWS("News on the idle screen", "الأخبار على شاشة الخمول"),
     ON("On", "مفعّل"),

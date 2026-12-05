@@ -21,5 +21,6 @@ public class AdhanReceiver extends BroadcastReceiver {
             }
         }
         Adhan.schedule(c);
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(i.getAction())) Update.reopen(c);  // after an update from Settings
     }
 }
