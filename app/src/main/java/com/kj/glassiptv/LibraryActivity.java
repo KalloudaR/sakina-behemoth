@@ -33,7 +33,10 @@ import java.util.Set;
 /** Movies or Series: categories on the left, a poster grid on the right, search on top. */
 public class LibraryActivity extends Activity {
     static final String EXTRA_SERIES = "series";
-    private static final int SPAN = 5;
+    private static final int SPAN = 5, SPAN_NAMES = 2;
+    private static final String[] SORTS = {"Provider's order", "Recently added first", "A → Z", "Z → A",
+            "Highest rated first", "Newest year first  (the year in the name)"};
+    private static final String[] SORT_SHORT = {"Sort", "Newest", "A → Z", "Z → A", "Rating", "Year"};
     private static final String C_CONTINUE = "Continue watching", C_RECENT = "Recently added", C_ALL = "All", C_EDIT = "✎  Hide & reorder categories";
 
     private boolean isSeries;
@@ -46,7 +49,9 @@ public class LibraryActivity extends Activity {
     private String query = "";
 
     private RecyclerView catsRv, gridRv;
-    private TextView catTitle, status;
+    private TextView catTitle, status, sortBtn, viewBtn;
+    private int sort, span = SPAN;
+    private boolean names;
     private EditText search;
     private final CatAdapter ca = new CatAdapter();
     private final PosterAdapter pa = new PosterAdapter();
@@ -71,11 +76,39 @@ public class LibraryActivity extends Activity {
         catTitle = findViewById(R.id.cat_title);
         status = findViewById(R.id.lib_status);
         search = findViewById(R.id.search);
+        sortBtn = findViewById(R.id.lib_sort);
+        viewBtn = findViewById(R.id.lib_view);
+        sort = Prefs.app(this).getInt("lib_sort_" + kind(), 0);
+        if (sort < 0 || sort >= SORTS.length) sort = 0;
+        names = Prefs.app(this).getBoolean("lib_names_" + kind(), false);
+        span = names ? SPAN_NAMES : SPAN;
+        labelButtons();
+        sortBtn.setOnClickListener(v -> chooseSort());
+        viewBtn.setOnClickListener(v -> toggleView());
+        View.OnKeyListener buttonKeys = (v, k, e) -> {
+            if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (k == KeyEvent.KEYCODE_DPAD_UP) {
+                search.requestFocus();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_DOWN) {
+                focusCat();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT && v == sortBtn) return true;
+            if (k == KeyEvent.KEYCODE_DPAD_RIGHT && v == viewBtn) {
+                if (!shown.isEmpty()) focusGrid(0);
+                return true;
+            }
+            return false;
+        };
+        sortBtn.setOnKeyListener(buttonKeys);
+        viewBtn.setOnKeyListener(buttonKeys);
 
         catsRv.setLayoutManager(new LinearLayoutManager(this));
         catsRv.setAdapter(ca);
         catsRv.setItemAnimator(null);
-        gridRv.setLayoutManager(new GridLayoutManager(this, SPAN));
+        gridRv.setLayoutManager(new GridLayoutManager(this, span));
         gridRv.setAdapter(pa);
         gridRv.setItemAnimator(null);
 
@@ -96,20 +129,19 @@ public class LibraryActivity extends Activity {
         });
         search.setOnEditorActionListener((v, id, ev) -> {
             if (id == EditorInfo.IME_ACTION_SEARCH || id == EditorInfo.IME_ACTION_DONE) {
-                h.removeCallbacks(applySearch);
-                runSearch();
-                if (!shown.isEmpty()) focusGrid(0);
+                searchNow();
                 return true;
             }
             return false;
         });
-        search.setOnKeyListener((v, k, e) -> {
+        // OK opens the app's own keyboard (English and Arabic); ▼ goes to Sort.
+        TvKeyboard.attach(this, search, (v, k, e) -> {
             if (e.getAction() == KeyEvent.ACTION_DOWN && k == KeyEvent.KEYCODE_DPAD_DOWN) {
-                focusCat();
+                sortBtn.requestFocus();
                 return true;
             }
             return false;
-        });
+        }, this::searchNow);
 
         status.setText("Loading " + (isSeries ? "series" : "movies") + "…");
         Vod.library(this, isSeries, (l, err) -> {
@@ -127,6 +159,86 @@ public class LibraryActivity extends Activity {
         Vod.onRefreshed(newer);
     }
 
+    private void searchNow() {
+        h.removeCallbacks(applySearch);
+        runSearch();
+        if (!shown.isEmpty()) focusGrid(0);
+    }
+
+    // ------------------------------------------------------------------ sort and view
+
+    private void labelButtons() {
+        sortBtn.setText("⇅  " + SORT_SHORT[sort]);
+        viewBtn.setText(names ? "☰  Names" : "▦  Pictures");
+    }
+
+    private void chooseSort() {
+        android.app.AlertDialog d = new android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Sort " + (isSeries ? "series" : "movies"))
+                .setSingleChoiceItems(SORTS, sort, (x, i) -> {
+                    x.dismiss();
+                    if (i == sort) return;
+                    sort = i;
+                    Prefs.app(this).edit().putInt("lib_sort_" + kind(), i).apply();
+                    labelButtons();
+                    refill();
+                })
+                .show();
+        d.getListView().setSelection(sort);
+    }
+
+    private void toggleView() {
+        names = !names;
+        Prefs.app(this).edit().putBoolean("lib_names_" + kind(), names).apply();
+        span = names ? SPAN_NAMES : SPAN;
+        labelButtons();
+        gridRv.setLayoutManager(new GridLayoutManager(this, span));
+        pa.notifyDataSetChanged();
+    }
+
+    /** The list shown again, in the new order. */
+    private void refill() {
+        if (lib == null) return;
+        if (!query.isEmpty()) {
+            query = "";
+            runSearch();
+        } else if (curCat != null) {
+            String c = curCat;
+            curCat = null;
+            showCat(c);
+        }
+    }
+
+    /** {@code l} in the order chosen with Sort (a copy; {@code l} is left alone). */
+    private List<Vod.Item> sorted(List<Vod.Item> l) {
+        if (sort == 0 || l.size() < 2) return l;
+        ArrayList<Vod.Item> o = new ArrayList<>(l);
+        java.util.Comparator<Vod.Item> az = (x, y) -> x.sortName().compareTo(y.sortName());
+        switch (sort) {
+            case 1:
+                o.sort((x, y) -> Long.compare(y.added, x.added));
+                break;
+            case 2:
+                o.sort(az);
+                break;
+            case 3:
+                o.sort(az.reversed());
+                break;
+            case 4:
+                o.sort((x, y) -> {
+                    int c = Double.compare(y.rate(), x.rate());
+                    return c != 0 ? c : az.compare(x, y);
+                });
+                break;
+            default:
+                o.sort((x, y) -> {
+                    int c = Integer.compare(y.year(), x.year());
+                    return c != 0 ? c : az.compare(x, y);
+                });
+        }
+        return o;
+    }
+
     /** A newer list came in while this one was shown. */
     private void takeNewer() {
         Vod.library(this, isSeries, (l, err) -> {
@@ -140,6 +252,12 @@ public class LibraryActivity extends Activity {
             showCat(catList.contains(keep) ? keep : catList.get(0));
             focusCat();
         });
+    }
+
+    @Override
+    protected void onPause() {
+        TvKeyboard.hideSystem(this);
+        super.onPause();
     }
 
     @Override
@@ -231,10 +349,11 @@ public class LibraryActivity extends Activity {
             query = "";
             search.setText("");
         }
-        shown = itemsFor(cat);
+        shown = C_CONTINUE.equals(cat) ? itemsFor(cat) : sorted(itemsFor(cat));
         pa.notifyDataSetChanged();
         gridRv.scrollToPosition(0);
-        catTitle.setText(cat + "   ·   " + shown.size() + (C_CONTINUE.equals(cat) ? "   ·   ☰ on a title to remove it" : ""));
+        catTitle.setText(cat + "   ·   " + shown.size() + (C_CONTINUE.equals(cat) ? "   ·   ☰ on a title to remove it"
+                : sort != 0 ? "   ·   " + SORT_SHORT[sort] : ""));
         status.setText(shown.isEmpty() ? "Nothing here" : "");
         ca.notifyItemRangeChanged(0, catList.size(), "sel");
     }
@@ -250,11 +369,11 @@ public class LibraryActivity extends Activity {
             showCat(c);
             return;
         }
-        shown = visible(Vod.search(lib, q));
+        shown = sorted(visible(Vod.search(lib, q)));
         pa.notifyDataSetChanged();
         gridRv.scrollToPosition(0);
-        catTitle.setText("Search “" + q + "”   ·   " + shown.size() + " found");
-        status.setText(shown.isEmpty() ? "No " + (isSeries ? "series" : "movies") + " match “" + q + "”" : "");
+        catTitle.setText("Search “" + bidi(q) + "”   ·   " + shown.size() + " found");
+        status.setText(shown.isEmpty() ? "No " + (isSeries ? "series" : "movies") + " match “" + bidi(q) + "”" : "");
     }
 
     private void focusCat() {
@@ -376,7 +495,7 @@ public class LibraryActivity extends Activity {
                 }
                 if (k == KeyEvent.KEYCODE_DPAD_LEFT) return true;
                 if (k == KeyEvent.KEYCODE_DPAD_UP && p == 0) {
-                    search.requestFocus();
+                    sortBtn.requestFocus();
                     return true;
                 }
                 return k == KeyEvent.KEYCODE_DPAD_DOWN && p == getItemCount() - 1;
@@ -419,7 +538,7 @@ public class LibraryActivity extends Activity {
 
             VH(View v) {
                 super(v);
-                img = v.findViewById(R.id.p_img);
+                img = v.findViewById(R.id.p_img);  // null in the Names view
                 name = v.findViewById(R.id.p_name);
                 rating = v.findViewById(R.id.p_rating);
                 fallback = v.findViewById(R.id.p_fallback);
@@ -430,10 +549,10 @@ public class LibraryActivity extends Activity {
         @NonNull
         @Override
         public VH onCreateViewHolder(@NonNull ViewGroup parent, int type) {
-            View v = getLayoutInflater().inflate(R.layout.item_poster, parent, false);
+            View v = getLayoutInflater().inflate(type == 1 ? R.layout.item_title : R.layout.item_poster, parent, false);
             VH vh = new VH(v);
             v.setOnFocusChangeListener((x, has) -> {
-                x.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(120).start();
+                if (vh.img != null) x.animate().scaleX(has ? 1.06f : 1f).scaleY(has ? 1.06f : 1f).setDuration(120).start();
                 if (has && vh.it != null) catTitle.setText(titleLine(vh.it));
             });
             v.setOnClickListener(x -> {
@@ -450,17 +569,22 @@ public class LibraryActivity extends Activity {
                     if (e.getRepeatCount() == 0 && vh.it != null) titleMenu(vh.it);
                     return true;
                 }
-                if (k == KeyEvent.KEYCODE_DPAD_LEFT && p % SPAN == 0) {
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT && p % span == 0) {
                     focusCat();
                     return true;
                 }
-                if (k == KeyEvent.KEYCODE_DPAD_UP && p < SPAN) {
+                if (k == KeyEvent.KEYCODE_DPAD_UP && p < span) {
                     search.requestFocus();
                     return true;
                 }
                 return false;
             });
             return vh;
+        }
+
+        @Override
+        public int getItemViewType(int pos) {
+            return names ? 1 : 0;
         }
 
         @Override
@@ -480,12 +604,15 @@ public class LibraryActivity extends Activity {
                 vh.name.setText(it.name);
                 vh.rating.setText(it.rating.isEmpty() ? "" : "★ " + it.rating);
                 vh.rating.setVisibility(it.rating.isEmpty() ? View.GONE : View.VISIBLE);
-                vh.fallback.setText(it.name);
-                if (it.poster.isEmpty()) {
+                if (vh.img == null) {
+                    // Names view: no picture.
+                } else if (it.poster.isEmpty()) {
+                    vh.fallback.setText(it.name);
                     vh.fallback.setVisibility(View.VISIBLE);
                     Glide.with(LibraryActivity.this).clear(vh.img);
                     vh.img.setImageDrawable(null);
                 } else {
+                    vh.fallback.setText(it.name);
                     float d = getResources().getDisplayMetrics().density;
                     Poster.load(Glide.with(LibraryActivity.this), it.poster, Poster.GRID, (int) (126 * d), (int) (188 * d), vh.img, vh.fallback);
                 }
@@ -501,11 +628,16 @@ public class LibraryActivity extends Activity {
         }
     }
 
+    /** Arabic (or any) text kept in one piece inside an English line, so the words do not swap places. */
+    private static String bidi(String s) {
+        return android.text.BidiFormatter.getInstance().unicodeWrap(s);
+    }
+
     private String titleLine(Vod.Item it) {
-        if (query.isEmpty() && C_CONTINUE.equals(curCat)) return it.name + "   ·   ☰ to remove";
-        String where = query.isEmpty() ? curCat : "Search “" + query + "”";
+        if (query.isEmpty() && C_CONTINUE.equals(curCat)) return bidi(it.name) + "   ·   ☰ to remove";
+        String where = query.isEmpty() ? bidi(curCat) : "Search “" + bidi(query) + "”";
         if (Providers.combined(this)) where += "   ·   " + Providers.name(this, Providers.owner(it.id));
-        return where + "   ·   " + it.name;
+        return where + "   ·   " + bidi(it.name);
     }
 
     @Override

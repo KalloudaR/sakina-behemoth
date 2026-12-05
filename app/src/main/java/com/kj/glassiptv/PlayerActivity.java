@@ -431,6 +431,15 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     }
 
     @Override
+    public void onWindowFocusChanged(boolean has) {
+        super.onWindowFocusChanged(has);
+        // No keyboard over the picture. A moment later: the system learns of the focus after this call.
+        if (has) getWindow().getDecorView().postDelayed(() -> {
+            if (hasWindowFocus()) TvKeyboard.hideSystem(this);
+        }, 300);
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         // Close the live stream before the next screen (movie, replay, multi-view) opens its own:

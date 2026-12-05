@@ -91,6 +91,13 @@ public class StreamingActivity extends Activity {
             return false;
         });
 
+        // OK opens the app's own keyboard (English and Arabic).
+        TvKeyboard.attach(this, search, null, () -> {
+            h.removeCallbacks(applySearch);
+            query = "";
+            runSearch();
+        });
+
         head.setText("Where to watch");
         status.setText(idleText());
 
@@ -106,6 +113,12 @@ public class StreamingActivity extends Activity {
             });
         }
         search.requestFocus();
+    }
+
+    @Override
+    protected void onPause() {
+        TvKeyboard.hideSystem(this);
+        super.onPause();
     }
 
     @Override

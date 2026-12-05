@@ -49,6 +49,87 @@ final class Vod {
         String key() {
             return (series ? "s" : "m") + id;
         }
+
+        private String folded, sortName;
+        private int year = -1;
+
+        /** The name as search compares it, see {@link #fold}. */
+        String folded() {
+            if (folded == null) folded = fold(name);
+            return folded;
+        }
+
+        /** The name for A–Z: without a leading tag such as "EN - " or "|AR|". */
+        String sortName() {
+            if (sortName == null) {
+                String n = name;
+                for (int i = 0; i < 2; i++) {
+                    java.util.regex.Matcher m = TAG.matcher(n);
+                    if (!m.find() || m.end() >= n.length()) break;
+                    n = n.substring(m.end());
+                }
+                sortName = fold(n);
+            }
+            return sortName;
+        }
+
+        private double rate = -2;
+
+        /** The rating as a number, or -1 without one. */
+        double rate() {
+            if (rate == -2) {
+                try {
+                    rate = rating.isEmpty() ? -1 : Double.parseDouble(rating.replace(',', '.'));
+                } catch (NumberFormatException e) {
+                    rate = -1;
+                }
+            }
+            return rate;
+        }
+
+        /** The year in the name, such as "(2019)", or 0. */
+        int year() {
+            if (year < 0) {
+                year = 0;
+                java.util.regex.Matcher m = YEAR.matcher(name);
+                while (m.find()) year = Integer.parseInt(m.group(1));
+            }
+            return year;
+        }
+    }
+
+    private static final java.util.regex.Pattern TAG = java.util.regex.Pattern.compile(
+            "^\\s*(?:[\\[(|]\\s*[^\\])|]{1,12}?\\s*[\\])|]\\s*[-:|]?|[A-Z0-9+]{2,4}\\s*[-:|](?=\\s))\\s*");
+    private static final java.util.regex.Pattern YEAR = java.util.regex.Pattern.compile("(?<![0-9])((?:19|20)[0-9]{2})(?![0-9])");
+
+    /**
+     * Lower case without accents or Arabic vowel marks, with the Arabic letters that are often written
+     * either way made one (أ إ آ ٱ → ا, ى → ي, ة → ه, ؤ → و, ئ → ي), Arabic digits as 0–9 and punctuation as spaces.
+     */
+    static String fold(String s) {
+        String d = java.text.Normalizer.normalize(s.toLowerCase(Locale.ROOT), java.text.Normalizer.Form.NFD);
+        StringBuilder b = new StringBuilder(d.length());
+        boolean space = true;
+        for (int i = 0; i < d.length(); i++) {
+            char c = d.charAt(i);
+            int t = Character.getType(c);
+            if (t == Character.NON_SPACING_MARK || t == Character.ENCLOSING_MARK || c == 'ـ') continue;  // tatweel
+            if (c == 'ٱ') c = 'ا';                                        // alef wasla → alef
+            else if (c == 'ى') c = 'ي';                                   // alef maqsura → yeh
+            else if (c == 'ة') c = 'ه';                                   // teh marbuta → heh
+            else if (c >= '٠' && c <= '٩') c = (char) ('0' + c - '٠');  // Arabic digits
+            else if (c >= '۰' && c <= '۹') c = (char) ('0' + c - '۰');
+            if (Character.isLetterOrDigit(c)) {
+                b.append(c);
+                space = false;
+            } else if (!space) {
+                b.append(' ');
+                space = true;
+            }
+        }
+        int e = b.length();
+        if (e > 0 && b.charAt(e - 1) == ' ') b.setLength(e - 1);
+        return b.toString();
     }
 
     static final class Episode {
@@ -462,10 +543,16 @@ final class Vod {
     }
 
     static List<Item> search(Library lib, String q) {
-        String needle = q.toLowerCase(Locale.ROOT).trim();
+        // Every word typed must be in the name, in any order.
+        String[] words = fold(q).split(" ");
         ArrayList<Item> l = new ArrayList<>();
-        if (needle.isEmpty()) return l;
-        for (Item it : lib.all) if (it.name.toLowerCase(Locale.ROOT).contains(needle)) l.add(it);
+        if (words.length == 0 || words[0].isEmpty()) return l;
+        outer:
+        for (Item it : lib.all) {
+            String f = it.folded();
+            for (String w : words) if (!f.contains(w)) continue outer;
+            l.add(it);
+        }
         return l;
     }
 
