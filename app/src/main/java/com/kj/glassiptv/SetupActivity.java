@@ -87,6 +87,13 @@ public class SetupActivity extends Activity implements Repo.Listener {
             fmt = "m3u8";
             updateType();
         });
+        findViewById(R.id.b_free).setOnClickListener(v -> FreeChannels.pick(this, (url, guide) -> {
+            type = "m3u";
+            m3u.setText(url);
+            epg.setText(guide);
+            updateType();
+            save();
+        }));
         save.setOnClickListener(v -> save());
         updateType();
 

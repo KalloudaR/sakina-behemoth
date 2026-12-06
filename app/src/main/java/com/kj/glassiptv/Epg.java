@@ -16,6 +16,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -40,9 +41,17 @@ final class Epg {
 
     Programme[] get(Channel c) {
         if (c == null) return null;
-        if (parts == null) return map.get(c.epgKey);
-        Epg e = parts.get(c.prov);
-        return e == null ? null : e.map.get(c.epgKey);
+        Epg e = parts == null ? this : parts.get(c.prov);
+        if (e == null) return null;
+        Programme[] p = e.map.get(c.epgKey);
+        return p != null ? p : e.map.get(c.nameKey);
+    }
+
+    /** Drops what no channel will show: name matches of channels whose tvg-id matched too. */
+    void keepOnly(java.util.List<Channel> chans) {
+        HashSet<String> used = new HashSet<>();
+        for (Channel c : chans) used.add(map.containsKey(c.epgKey) ? c.epgKey : c.nameKey);
+        map.keySet().retainAll(used);
     }
 
     /** Index of the last programme starting at or before t, or -1. */

@@ -339,7 +339,8 @@ final class Repo {
             if (my != gen) return false;  // the provider was switched meanwhile
             if (r.channels.isEmpty()) throw new Exception("The playlist has no live channels");
             String override = p.sp.getString(Prefs.EPG, "").trim();
-            if (!override.isEmpty()) r.epgUrl = override;
+            if (override.equalsIgnoreCase("none")) r.epgUrl = "";  // no TV guide on purpose
+            else if (!override.isEmpty()) r.epgUrl = override;
             if (r.account != null) p.sp.edit().putString(Prefs.ACCOUNT, r.account).apply();
             p.sp.edit().putString(Prefs.SERVER_TZ, r.timezone == null ? "" : r.timezone)
                     .putInt(Prefs.MAX_CONNS, r.maxConnections).apply();
@@ -365,8 +366,10 @@ final class Repo {
         int maxDays = 0;
         for (Channel c : chans) {
             wanted.add(c.epgKey);
+            wanted.add(c.nameKey);
             if (c.archiveDays > 0) {
                 archived.add(c.epgKey);
+                archived.add(c.nameKey);
                 maxDays = Math.max(maxDays, c.archiveDays);
             }
         }
@@ -379,6 +382,7 @@ final class Repo {
             // Channels with catch-up keep up to 3 days of past programmes so recordings can be picked.
             long archiveFrom = now - Math.min(maxDays, ARCHIVE_DAYS_SHOWN) * 24 * HOUR;
             Epg e = Epg.parse(in, wanted, archived, now - 2 * HOUR, archiveFrom, now + 30 * HOUR, shift);
+            e.keepOnly(chans);
             e.loadedAt = now;
             e.sig = p.epgSig();
             if (my != gen) return;  // the provider was switched meanwhile

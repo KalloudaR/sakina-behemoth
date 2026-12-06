@@ -56,6 +56,11 @@
                 android:id="@+id/b_m3u"
                 style="@style/TvButton"
                 android:text="M3U playlist URL" />
+
+            <Button
+                android:id="@+id/b_free"
+                style="@style/TvButton"
+                android:text="Free channels" />
         </LinearLayout>
 
         <LinearLayout

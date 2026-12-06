@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.KeyEvent;
 import android.view.View;
@@ -38,6 +39,12 @@ public class EpgGridView extends View {
     private int selRow, topRow;
     private long anchor, viewStart, selStart, selEnd;
     private Programme selProg;
+
+    /** Scrolling ("marquee") of the highlighted text that doesn't fit its cell: when it started, and for which selection. */
+    private static final long MQ_PAUSE = 1500L, MQ_FRAME = 33L;
+    private static final float MQ_SPEED_DP = 45f, MQ_GAP_DP = 48f;
+    private long mqStart, mqRow = -1, mqS, mqE;
+    private boolean mqMoving;
 
     private final float d;
     private final float colW, rowH, headerH;
@@ -273,6 +280,13 @@ public class EpgGridView extends View {
     protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         if (repo == null) return;
+        if (mqRow != selRow || mqS != selStart || mqE != selEnd) {  // new selection: start its scrolling from the beginning
+            mqRow = selRow;
+            mqS = selStart;
+            mqE = selEnd;
+            mqStart = SystemClock.uptimeMillis();
+        }
+        mqMoving = false;
         long now = System.currentTimeMillis();
         long vEnd = viewStart + WINDOW;
         float gx = colW;
@@ -320,7 +334,7 @@ public class EpgGridView extends View {
             c.save();
             c.clipRect(114 * d, y, colW - 8 * d, y + rowH);
             title.setColor(selR ? 0xFFFFFFFF : 0xFFDDE3EA);
-            c.drawText(ch.name, 114 * d, y + rowH * 0.58f, title);
+            fitText(c, ch.name, 114 * d, y + rowH * 0.58f, colW - 8 * d, title, selR);
             c.restore();
 
             // programmes, with "No information" half-hour cells filling any gaps
@@ -350,6 +364,26 @@ public class EpgGridView extends View {
             fill.setColor(0xFFFF4D4D);
             c.drawRect(x - d, headerH - 6 * d, x + d, h, fill);
         }
+        if (mqMoving) postInvalidateDelayed(MQ_FRAME);
+    }
+
+    /**
+     * Draws s from x; when it's highlighted and runs past right, it scrolls left in a loop (a pause at the
+     * start of each round) so long names like "NFL 03: Bears vs Packers 8:20 PM" can be read.
+     */
+    private void fitText(Canvas c, String s, float x, float baseline, float right, Paint p, boolean move) {
+        float tw = p.measureText(s);
+        if (!move || x + tw <= right) {
+            c.drawText(s, x, baseline, p);
+            return;
+        }
+        mqMoving = true;
+        float speed = MQ_SPEED_DP * d / 1000f, dist = tw + MQ_GAP_DP * d;
+        long round = MQ_PAUSE + (long) (dist / speed);
+        long t = (SystemClock.uptimeMillis() - mqStart) % round;
+        float off = t < MQ_PAUSE ? 0 : (t - MQ_PAUSE) * speed;
+        c.drawText(s, x - off, baseline, p);
+        c.drawText(s, x - off + dist, baseline, p);
     }
 
     private void gaps(Canvas c, int ri, float y, long a, long b, float gx, double ppm) {
@@ -376,7 +410,7 @@ public class EpgGridView extends View {
         c.clipRect(r.left + 6 * d, r.top, r.right - 6 * d, r.bottom);
         float tx = r.left + 10 * d;
         title.setColor(sel ? 0xFFFFFFFF : time == null ? (glass ? 0xFFC3CBD6 : 0xFF6B7584) : 0xFFE6EBF2);
-        c.drawText(continued ? "‹ " + label : label, tx, y + rowH * (time == null ? 0.58f : 0.46f), title);
+        fitText(c, continued ? "‹ " + label : label, tx, y + rowH * (time == null ? 0.58f : 0.46f), r.right - 6 * d, title, sel);
         if (time != null) {
             sub.setColor(sel ? 0xFFDDE8FF : glass ? 0xFFC9D0DA : 0xFF8994A3);
             c.drawText(time, tx, y + rowH * 0.78f, sub);

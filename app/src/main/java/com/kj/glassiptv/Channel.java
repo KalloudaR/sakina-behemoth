@@ -6,6 +6,8 @@ final class Channel {
     final String id, name, logo, group, url, epgId;
     /** Key into the guide: the tvg-id / epg_channel_id, or the normalised name when the playlist has none. */
     final String epgKey;
+    /** The normalised name as a guide key: tried when the guide has nothing under the tvg-id (ids differ between lists and guides). */
+    final String nameKey;
     final int number;
     /** Days of catch-up (replay) the provider keeps for this channel; 0 = none. */
     final int archiveDays;
@@ -29,7 +31,8 @@ final class Channel {
         this.group = group == null ? "" : group;
         this.url = url == null ? "" : url.trim();
         this.epgId = epgId == null ? "" : epgId.trim();
-        this.epgKey = this.epgId.isEmpty() ? "name:" + Epg.norm(this.name) : this.epgId.toLowerCase(Locale.ROOT);
+        this.nameKey = "name:" + Epg.norm(this.name);
+        this.epgKey = this.epgId.isEmpty() ? nameKey : this.epgId.toLowerCase(Locale.ROOT);
     }
 
     /** The same channel under another id and number (combined lists). */

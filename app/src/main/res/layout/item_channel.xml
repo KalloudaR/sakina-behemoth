@@ -45,8 +45,9 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:ellipsize="end"
+                android:ellipsize="marquee"
                 android:fontFamily="sans-serif-medium"
+                android:marqueeRepeatLimit="marquee_forever"
                 android:singleLine="true"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp" />
@@ -70,7 +71,8 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="1dp"
             android:duplicateParentState="true"
-            android:ellipsize="end"
+            android:ellipsize="marquee"
+            android:marqueeRepeatLimit="marquee_forever"
             android:singleLine="true"
             android:textColor="@color/row_sub_over"
             android:textSize="13sp" />

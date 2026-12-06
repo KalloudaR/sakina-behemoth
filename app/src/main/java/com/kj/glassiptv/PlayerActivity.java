@@ -83,7 +83,6 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private final StringBuilder digits = new StringBuilder();
     private String pendingGroup;
     private long groupKeyAt;
-    private long leftAt;
     private android.widget.EditText liveSearch;
     private String searchQ;  // while the channel list shows search results: what was searched, else null
     private java.util.Map<String, Programme> searchWhy = new java.util.HashMap<>();
@@ -153,6 +152,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         guide = findViewById(R.id.guide);
         grid = findViewById(R.id.grid);
         gChannel = findViewById(R.id.g_channel);
+        // These single lines scroll in a loop when they're too long (marquee in activity_player.xml).
+        for (TextView t : new TextView[]{bName, bNow, bNext, dNext, gChannel}) t.setSelected(true);
         gTitle = findViewById(R.id.g_title);
         gTime = findViewById(R.id.g_time);
         gDesc = findViewById(R.id.g_desc);
@@ -1035,15 +1036,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                 if (first) toggleFav(focused);
                 return true;
             }
-            if (first) {
-                boolean again = k == KeyEvent.KEYCODE_DPAD_LEFT && SystemClock.uptimeMillis() - leftAt < 1200;
-                leftAt = 0;
-                if (again) {
-                    swallowUp = k;
-                    showMenu();
-                    return true;
-                }
-            }
+            // ◀ steps left one press at a time: channels, then groups, then the ☰ menu (the rows handle it).
             bumpPanel();
             return super.dispatchKeyEvent(e);
         }
@@ -1070,10 +1063,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             case KeyEvent.KEYCODE_ENTER:
             case KeyEvent.KEYCODE_NUMPAD_ENTER:
             case KeyEvent.KEYCODE_DPAD_LEFT:
-                if (first) {
-                    showPanel();
-                    if (k == KeyEvent.KEYCODE_DPAD_LEFT) leftAt = SystemClock.uptimeMillis();
-                }
+                if (first) showPanel();
                 return true;
             case KeyEvent.KEYCODE_DPAD_RIGHT:
             case KeyEvent.KEYCODE_GUIDE:
@@ -1513,6 +1503,9 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             View v = getLayoutInflater().inflate(R.layout.item_channel, parent, false);
             VH vh = new VH(v);
             v.setOnFocusChangeListener((x, has) -> {
+                // Long names and titles of the highlighted row scroll so they can be read (marquee in item_channel.xml).
+                vh.name.setSelected(has);
+                vh.now.setSelected(has);
                 if (has && vh.c != null) onChannelFocused(vh.c);
             });
             v.setOnClickListener(x -> {
@@ -1586,6 +1579,9 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             }
             vh.star.setVisibility(repo.isFav(c.id) ? View.VISIBLE : View.GONE);
             vh.itemView.setActivated(cur != null && cur.id.equals(c.id));
+            boolean f = vh.itemView.hasFocus();
+            vh.name.setSelected(f);
+            vh.now.setSelected(f);
         }
 
         @Override

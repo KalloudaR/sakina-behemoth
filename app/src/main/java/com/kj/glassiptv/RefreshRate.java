@@ -5,6 +5,7 @@ import android.content.Context;
 import android.media.MediaFormat;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
 import android.view.WindowManager;
@@ -22,11 +23,14 @@ import java.util.Arrays;
  * some pictures stay longer than others and movement judders. IPTV streams rarely say their rate, so it is
  * measured from the pictures themselves. The resolution is never changed. Off unless turned on: every
  * switch blacks the TV out for a moment, and Sakina and the Fire TV menus always go back to 60 Hz.
+ * A channel must play for STAY first, so flipping through channels never blacks the TV out.
  */
 @OptIn(markerClass = UnstableApi.class)
 final class RefreshRate implements VideoFrameMetadataListener {
     private static final String ON = "smooth_motion", LAST = "match_rate_last";
     private static final int WINDOW = 30;
+    /** How long a picture must play before the TV is switched for it. */
+    private static final long STAY = 10_000L;
 
     private final Activity a;
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -34,6 +38,8 @@ final class RefreshRate implements VideoFrameMetadataListener {
     private int n;
     private long lastPts = Long.MIN_VALUE;
     private float candidate, decided;
+    /** When this picture began (a new channel, or the stream jumping). */
+    private long since, lastAt;
 
     private RefreshRate(Activity a) {
         this.a = a;
@@ -66,12 +72,19 @@ final class RefreshRate implements VideoFrameMetadataListener {
     // Called on the playback thread for every picture.
     @Override
     public void onVideoFrameAboutToBeRendered(long pts, long releaseNs, Format f, MediaFormat mf) {
-        long d = pts - lastPts;
-        boolean first = lastPts == Long.MIN_VALUE;
+        long d = pts - lastPts, now = SystemClock.elapsedRealtime();
+        boolean first = lastPts == Long.MIN_VALUE, paused = now - lastAt > 1000;
         lastPts = pts;
-        if (first) return;
-        if (d <= 5_000 || d > 200_000) {  // a jump or a gap: begin again
+        lastAt = now;
+        if (first) {
+            since = now;
+            return;
+        }
+        // A jump in the timestamps, or a second without pictures (another channel): begin again.
+        if (d <= 5_000 || d > 200_000 || paused) {
             n = 0;
+            candidate = 0;
+            since = now;
             return;
         }
         deltas[n++] = d;
@@ -85,6 +98,7 @@ final class RefreshRate implements VideoFrameMetadataListener {
             return;
         }
         if (r == decided) return;
+        if (now - since < STAY) return;  // not yet: maybe they're only passing through
         decided = r;
         h.post(() -> {
             if (a.isFinishing() || !on(a)) return;
