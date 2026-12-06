@@ -51,12 +51,17 @@ final class TvKeyboard {
      * {@code done} runs after "Search".
      */
     static void attach(Activity a, EditText box, View.OnKeyListener more, Runnable done) {
+        attach(a, box, more, done, false);
+    }
+
+    /** With {@code save}, the keyboard has a "★ Save" key that keeps the search (see {@link SavedSearch}). */
+    static void attach(Activity a, EditText box, View.OnKeyListener more, Runnable done, boolean save) {
         box.setShowSoftInputOnFocus(false);
-        box.setOnClickListener(v -> show(a, box, done));
+        box.setOnClickListener(v -> show(a, box, done, save));
         box.setOnKeyListener((v, k, e) -> {
             if (isOk(k)) {
                 // Opened on the press, so the release that follows lands in the keyboard and does nothing.
-                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) show(a, box, done);
+                if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) show(a, box, done, save);
                 return true;
             }
             return more != null && more.onKey(v, k, e);
@@ -71,9 +76,21 @@ final class TvKeyboard {
         if (imm != null) imm.hideSoftInputFromWindow(v.getWindowToken(), 0);
     }
 
-    static void show(Activity a, EditText box, Runnable done) {
+    private static Dialog up;
+
+    /** Is the keyboard on screen? */
+    static boolean showing() {
+        return up != null && up.isShowing();
+    }
+
+    static void show(Activity a, EditText box, Runnable done, boolean save) {
         if (a.isFinishing()) return;
-        new Board(a, box, done).d.show();
+        Board b = new Board(a, box, done, save);
+        up = b.d;
+        b.d.setOnDismissListener(x -> {
+            if (up == b.d) up = null;
+        });
+        b.d.show();
     }
 
     private static final class Board {
@@ -86,7 +103,7 @@ final class TvKeyboard {
         final TextView lang;
         boolean arabic;
 
-        Board(Activity a, EditText box, Runnable done) {
+        Board(Activity a, EditText box, Runnable done, boolean save) {
             this.a = a;
             this.box = box;
             this.done = done;
@@ -135,6 +152,7 @@ final class TvKeyboard {
                 label();
             });
             key(row, "⌨  Fire TV", 2, v -> system());
+            if (save) key(row, "★  Save", 2, v -> SavedSearch.save(a, box.getText().toString()));
             key(row, "✓  Search", 2, v -> finish());
             label();
             update();

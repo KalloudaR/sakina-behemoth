@@ -142,6 +142,18 @@
             android:orientation="vertical"
             android:paddingTop="20dp">
 
+            <EditText
+                android:id="@+id/live_search"
+                style="@style/TvEdit"
+                android:layout_height="46dp"
+                android:layout_marginStart="16dp"
+                android:layout_marginEnd="16dp"
+                android:layout_marginTop="0dp"
+                android:layout_marginBottom="10dp"
+                android:hint="Channel or show name"
+                android:inputType="text"
+                android:visibility="gone" />
+
             <TextView
                 style="@style/OverPicture"
                 android:id="@+id/group_title"
@@ -317,7 +329,7 @@
         android:id="@+id/menu"
         android:layout_width="360dp"
         android:layout_height="match_parent"
-        android:layout_gravity="end"
+        android:layout_gravity="start"
         android:background="?attr/skOverlay"
         android:orientation="vertical"
         android:paddingStart="20dp"

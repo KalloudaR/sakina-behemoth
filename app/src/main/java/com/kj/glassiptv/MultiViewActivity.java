@@ -44,8 +44,9 @@ import java.util.Locale;
 /** Several live channels at once: picture-in-picture, 2 side by side, or a 2×2 grid. */
 @OptIn(markerClass = UnstableApi.class)
 public class MultiViewActivity extends Activity {
-    static final String EXTRA_CHANNEL = "channel", EXTRA_GROUP = "group", RESULT_CHANNEL = "result_channel";
-    private static final int PIP = 0, SPLIT = 1, QUAD = 2;
+    static final String EXTRA_CHANNEL = "channel", EXTRA_GROUP = "group", EXTRA_MODE = "mode", RESULT_CHANNEL = "result_channel";
+    static final int PIP = 0, SPLIT = 1, QUAD = 2;
+    private static final String MODE = "multiview_mode";
 
     private final class Slot {
         FrameLayout box;
@@ -88,9 +89,12 @@ public class MultiViewActivity extends Activity {
         Channel first = repo.byId(getIntent().getStringExtra(EXTRA_CHANNEL));
         slots[0].ch = first;
         sel = first == null ? 0 : 1;
+        mode = getIntent().getIntExtra(EXTRA_MODE, Prefs.app(this).getInt(MODE, SPLIT));
+        if (mode < PIP || mode > QUAD) mode = SPLIT;
         applyLayout();
         int max = maxStreams();
         if (max == 1) showNote("Your plan allows 1 stream at a time – the provider may refuse a second screen.");
+        else if (mode == QUAD && max > 0 && max < 4) showNote("Your plan allows " + max + " streams at a time – some screens may be refused.");
         root.post(this::openPicker);
     }
 
@@ -278,7 +282,7 @@ public class MultiViewActivity extends Activity {
         pickerTitle.setShadowLayer(6, 0, 0, Color.BLACK);
         pk.addView(pickerTitle);
         TextView hint = new TextView(this);
-        hint.setText("◀  groups      ▶  channels      OK  watch here      BACK  close");
+        hint.setText("◀  groups      ▶  channels      OK  watch here      ☰  2 / 4 / PiP      BACK  close");
         hint.setTextColor(0xFFD5DBE4);
         hint.setTextSize(13);
         hint.setShadowLayer(6, 0, 0, Color.BLACK);
@@ -363,7 +367,7 @@ public class MultiViewActivity extends Activity {
     private void closePicker() {
         root.removeCallbacks(browse);
         picker.setVisibility(View.GONE);
-        showNote("◀ ▶  choose a screen        OK  channel list        ☰  options");
+        showNote("◀ ▶  choose a screen        OK  channel list        ☰  2 / 4 / PiP and options");
     }
 
     /** Where the channel that is on this screen sits in the list. */
@@ -457,18 +461,20 @@ public class MultiViewActivity extends Activity {
     }
 
     private void showMenu() {
+        note.removeCallbacks(hideNote);
+        hideNote.run();
         menuList.removeAllViews();
         addMenu("Channel list for screen " + (sel + 1), this::openPicker);
         addMenu("Recent channels for screen " + (sel + 1), this::openRecent);
-        addMenu("Picture-in-picture", () -> setMode(PIP));
-        addMenu("2 screens side by side", () -> setMode(SPLIT));
-        addMenu("4 screens", () -> setMode(QUAD));
+        addMenu((mode == SPLIT ? "✓   " : "       ") + "2 screens side by side", () -> setMode(SPLIT));
+        addMenu((mode == QUAD ? "✓   " : "       ") + "4 screens  (2 × 2)", () -> setMode(QUAD));
+        addMenu((mode == PIP ? "✓   " : "       ") + "Picture-in-picture", () -> setMode(PIP));
         if (mode == PIP) addMenu("Swap big and small picture", this::swap);
         if (slots[sel].ch != null) addMenu("Full screen: " + slots[sel].ch.name, this::finishWithSelected);
         addMenu("Close multi-view", this::finishWithSelected);
         menu.setVisibility(View.VISIBLE);
         menu.bringToFront();
-        menuList.getChildAt(0).requestFocus();
+        menuList.getChildAt(2 + (mode == SPLIT ? 0 : mode == QUAD ? 1 : 2)).requestFocus();  // the layout on now
     }
 
     private void addMenu(String label, Runnable r) {
@@ -494,6 +500,7 @@ public class MultiViewActivity extends Activity {
 
     private void setMode(int m) {
         mode = m;
+        Prefs.app(this).edit().putInt(MODE, m).apply();
         applyLayout();
         if (m == QUAD) {
             int max = maxStreams();
@@ -527,8 +534,15 @@ public class MultiViewActivity extends Activity {
         }
         boolean first = e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0;
         if (picker.getVisibility() == View.VISIBLE) {
-            if (k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_MENU) {
+            if (k == KeyEvent.KEYCODE_BACK) {
                 if (first) closePicker();
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_MENU) {  // the layouts and options
+                if (first) {
+                    closePicker();
+                    showMenu();
+                }
                 return true;
             }
             if (pickerKey(k, e.getAction() == KeyEvent.ACTION_DOWN)) return true;

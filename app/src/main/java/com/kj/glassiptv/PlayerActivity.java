@@ -84,6 +84,13 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private String pendingGroup;
     private long groupKeyAt;
     private long leftAt;
+    private android.widget.EditText liveSearch;
+    private String searchQ;  // while the channel list shows search results: what was searched, else null
+    private java.util.Map<String, Programme> searchWhy = new java.util.HashMap<>();
+    private int searchGen;
+    private boolean focusResults;
+    private final java.util.concurrent.ExecutorService searchBg = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final ArrayList<SavedSearch.Hit> pendingNews = new ArrayList<>();
     private Intro intro;  // the fire intro while it plays; live TV starts when it ends  // when ◀ opened the channel list: a quick second ◀ opens the ☰ menu
     private int swallowUp = -1;
     private static final String TAG = "GlassIPTV";
@@ -92,11 +99,15 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private long pausedAt = -10_000;
 
     private final Runnable hideBanner = () -> banner.setVisibility(View.GONE);
-    private final Runnable hidePanelR = this::hidePanel;
+    private final Runnable hidePanelR = () -> {
+        if (TvKeyboard.showing()) bumpPanel();  // still typing a search
+        else hidePanel();
+    };
     private final Runnable hideNote = () -> note.setVisibility(View.GONE);
     private final Runnable tuneDigits = this::tuneDigits;
     private final Runnable applyGroup = () -> {
-        if (pendingGroup != null && !pendingGroup.equals(curGroup) && !isLibrary(pendingGroup) && !G_EDIT.equals(pendingGroup)) setGroup(pendingGroup, false);
+        if (pendingGroup != null && !pendingGroup.equals(curGroup) && !isLibrary(pendingGroup) && !G_EDIT.equals(pendingGroup)
+                && !G_SEARCH.equals(pendingGroup)) setGroup(pendingGroup, false);
     };
     private final Runnable tick = new Runnable() {
         @Override
@@ -147,6 +158,42 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         gDesc = findViewById(R.id.g_desc);
         menu = findViewById(R.id.menu);
         menuList = findViewById(R.id.menu_list);
+        liveSearch = findViewById(R.id.live_search);
+        liveSearch.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int a, int b2, int c) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int a, int b2, int c) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                if (searchQ == null) return;
+                h.removeCallbacks(liveSearchR);
+                h.postDelayed(liveSearchR, 350);
+                bumpPanel();
+            }
+        });
+        liveSearch.setOnEditorActionListener((v, id, ev) -> {
+            liveSearchDone();
+            return true;
+        });
+        // OK opens the keyboard (with ★ Save); ▼ goes to the results, ◀ to the groups.
+        TvKeyboard.attach(this, liveSearch, (v, k, e) -> {
+            if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+            bumpPanel();
+            if (k == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (!panelList.isEmpty()) focusPos(channelsRv, 0);
+                return true;
+            }
+            if (k == KeyEvent.KEYCODE_DPAD_LEFT) {
+                focusPos(groupsRv, groupList.indexOf(G_SEARCH));
+                return true;
+            }
+            return k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_RIGHT;
+        }, this::liveSearchDone, true);
         // A damaged feed makes the library log hundreds of warnings a second, which costs time and buries ours.
         androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_ERROR);
         if (IpadServer.enabled(this)) IpadService.start(this);
@@ -435,8 +482,13 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         super.onWindowFocusChanged(has);
         // No keyboard over the picture. A moment later: the system learns of the focus after this call.
         if (has) getWindow().getDecorView().postDelayed(() -> {
-            if (hasWindowFocus()) TvKeyboard.hideSystem(this);
+            // Not while the search box has the Fire TV keyboard ("⌨ Fire TV" on ours).
+            if (hasWindowFocus() && !(getCurrentFocus() instanceof android.widget.EditText)) TvKeyboard.hideSystem(this);
         }, 300);
+        if (has && !pendingNews.isEmpty()) {
+            h.removeCallbacks(newsR);
+            h.postDelayed(newsR, 1500);
+        }
     }
 
     @Override
@@ -451,6 +503,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         h.removeCallbacks(tick);
         h.removeCallbacks(watchdog);
         h.removeCallbacks(connect);
+        h.removeCallbacks(savedCheck);
         releasePlayer();
     }
 
@@ -458,6 +511,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     protected void onResume() {
         super.onResume();
         syncProvider();
+        h.removeCallbacks(savedCheck);
+        h.postDelayed(savedCheck, 60_000);
         if (!started && repo.configured()) {
             started = true;
             if (intro != null) return;
@@ -1176,7 +1231,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
 
     // ------------------------------------------------------------------ channel list panel
 
-    static final String G_MOVIES = "🎬  Movies", G_SERIES = "📺  Series", G_STREAM = "▶  Streaming apps & search", G_EDIT = "✎  Hide & reorder groups";
+    static final String G_MOVIES = "🎬  Movies", G_SERIES = "📺  Series", G_STREAM = "▶  Streaming apps & search", G_EDIT = "✎  Hide & reorder groups",
+            G_SEARCH = "🔍  Search channels & shows";
 
     private static boolean isLibrary(String g) {
         return G_MOVIES.equals(g) || G_SERIES.equals(g) || G_STREAM.equals(g);
@@ -1196,6 +1252,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private List<String> buildGroupList() {
         loadHidden();
         List<String> l = GroupEdit.arrange(this, GroupEdit.LIVE, allGroups());
+        l.add(0, G_SEARCH);
         l.add(G_EDIT);
         return l;
     }
@@ -1260,6 +1317,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     }
 
     private void setGroup(String g, boolean focusChannels) {
+        endLiveSearch();
         curGroup = g;
         sp.edit().putString(Prefs.GROUP, g).apply();
         panelList = new ArrayList<>(chans(g));
@@ -1285,6 +1343,10 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         }
         if (G_EDIT.equals(g)) {
             editGroups();
+            return;
+        }
+        if (G_SEARCH.equals(g)) {
+            openLiveSearch(true);
             return;
         }
         if (isLibrary(g)) {
@@ -1342,7 +1404,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         boolean added = repo.toggleFav(c.id);
         note(added ? "★  " + c.name + " added to Favorites" : c.name + " removed from Favorites", false);
         if (!vis(panel)) return;
-        if (Repo.G_FAV.equals(curGroup)) {
+        if (searchQ == null && Repo.G_FAV.equals(curGroup)) {
             int i = indexOf(panelList, c);
             setGroup(curGroup, false);
             if (!panelList.isEmpty()) focusPos(channelsRv, Math.min(Math.max(i, 0), panelList.size() - 1));
@@ -1386,7 +1448,10 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                 groupKeyAt = SystemClock.uptimeMillis();
                 int p = vh.getBindingAdapterPosition();
                 if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    openGroup(vh.g);
+                    if (G_SEARCH.equals(vh.g) && searchQ != null) {  // to the results, or the box
+                        if (!panelList.isEmpty()) focusPos(channelsRv, 0);
+                        else liveSearch.requestFocus();
+                    } else openGroup(vh.g);
                     return true;
                 }
                 if (k == KeyEvent.KEYCODE_DPAD_LEFT) {  // nothing further left: ◀ opens the ☰ menu
@@ -1414,8 +1479,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             String g = groupList.get(pos);
             vh.g = g;
             vh.name.setText(g);
-            vh.count.setText(G_EDIT.equals(g) ? "" : isLibrary(g) ? "›" : String.valueOf(chans(g).size()));
-            vh.itemView.setActivated(g.equals(curGroup));
+            vh.count.setText(G_EDIT.equals(g) || G_SEARCH.equals(g) ? "" : isLibrary(g) ? "›" : String.valueOf(chans(g).size()));
+            vh.itemView.setActivated(g.equals(searchQ != null ? G_SEARCH : curGroup));
         }
 
         @Override
@@ -1463,7 +1528,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                 if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
                 int p = vh.getBindingAdapterPosition();
                 if (k == KeyEvent.KEYCODE_DPAD_LEFT) {
-                    focusPos(groupsRv, groupList.indexOf(curGroup));
+                    focusPos(groupsRv, groupList.indexOf(searchQ != null ? G_SEARCH : curGroup));
                     return true;
                 }
                 if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
@@ -1472,7 +1537,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                     return true;
                 }
                 if (k == KeyEvent.KEYCODE_DPAD_UP && p == 0) {
-                    focusPos(channelsRv, getItemCount() - 1);
+                    if (searchQ != null) liveSearch.requestFocus();  // back to the search box
+                    else focusPos(channelsRv, getItemCount() - 1);
                     return true;
                 }
                 if (k == KeyEvent.KEYCODE_DPAD_DOWN && p == getItemCount() - 1) {
@@ -1504,7 +1570,12 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             vh.c = c;
             long now = System.currentTimeMillis();
             Programme p = repo.epg.now(c, now);
-            if (p != null) {
+            Programme why = searchQ == null ? null : searchWhy.get(c.id);
+            if (why != null && why.start > now) {  // found by a programme that is on later
+                vh.now.setText(Fmt.day(why.start) + "  " + Fmt.hm(PlayerActivity.this, why.start) + "   " + why.title);
+                vh.now.setVisibility(View.VISIBLE);
+                vh.prog.setVisibility(View.GONE);
+            } else if (p != null) {
                 vh.now.setText(p.title);
                 vh.now.setVisibility(View.VISIBLE);
                 vh.prog.setVisibility(View.VISIBLE);
@@ -1621,6 +1692,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             addMenu("Series", () -> openLibrary(true));
         }
         addMenu("Streaming apps & search", this::openStreaming);
+        int ns = SavedSearch.queries(this).size();
+        addMenu("Saved searches" + (ns > 0 ? "  (" + ns + ")" : "") + "   ›", this::showSavedMenu);
         Recorder.Rec rec = RecordService.active();
         if (rec != null) addMenu("■  Stop recording " + rec.channelName, () -> {
             Recorder.cancel(this, rec.id);
@@ -1633,10 +1706,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         });
         int n = Recorder.list(this).size();
         addMenu("Recordings" + (n > 0 ? "  (" + n + ")" : ""), () -> startActivity(new Intent(this, RecordingsActivity.class)));
-        addMenu("Multi-view (split / PiP)", () -> startActivityForResult(
-                new Intent(this, MultiViewActivity.class)
-                        .putExtra(MultiViewActivity.EXTRA_CHANNEL, cur == null ? null : cur.id)
-                        .putExtra(MultiViewActivity.EXTRA_GROUP, curGroup), REQ_MULTIVIEW));
+        addMenu("Multi-view: 2, 4 or picture-in-picture   ›", this::showMultiMenu);
         final Channel c = cur;
         if (c != null) addMenu(repo.isFav(c.id) ? "Remove " + c.name + " from Favorites" : "Add " + c.name + " to Favorites", () -> toggleFav(c));
         if (c != null) addMenu("Picture size: " + PictureSize.name(PictureSize.get(this, c.id)), () -> {
@@ -1688,6 +1758,13 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         } else if (Providers.count(this) > 1) a = Providers.activeName(this) + (a.isEmpty() ? "" : "  ·  " + a);
         acct.setText(a);
         acct.setVisibility(a.isEmpty() ? View.GONE : View.VISIBLE);
+        // On the left, where ◀ ◀ opened it; over the guide on the right, beside the programme chosen.
+        FrameLayout.LayoutParams mlp = (FrameLayout.LayoutParams) menu.getLayoutParams();
+        int side = vis(guide) ? Gravity.END : Gravity.START;
+        if (mlp.gravity != side) {
+            mlp.gravity = side;
+            menu.setLayoutParams(mlp);
+        }
         menu.setVisibility(View.VISIBLE);
         recordingCard();
         View v = menuList.getChildAt(Math.max(0, Math.min(focus, menuList.getChildCount() - 1)));
@@ -1870,6 +1947,185 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             if (c != null && (cur == null || !c.id.equals(cur.id))) play(c);
         }
     }
+
+    private void showMultiMenu() {
+        menuList.removeAllViews();
+        addMenu("2 channels side by side", () -> multiView(MultiViewActivity.SPLIT));
+        addMenu("4 channels  (2 × 2)", () -> multiView(MultiViewActivity.QUAD));
+        addMenu("Picture-in-picture  (a small one in the corner)", () -> multiView(MultiViewActivity.PIP));
+        addMenu("‹   Back", this::showMenu);
+        openMenu(0);
+    }
+
+    private void multiView(int mode) {
+        startActivityForResult(new Intent(this, MultiViewActivity.class)
+                .putExtra(MultiViewActivity.EXTRA_CHANNEL, cur == null ? null : cur.id)
+                .putExtra(MultiViewActivity.EXTRA_GROUP, curGroup)
+                .putExtra(MultiViewActivity.EXTRA_MODE, mode), REQ_MULTIVIEW);
+    }
+
+    // ------------------------------------------------------------------ search and saved searches
+
+    private final Runnable liveSearchR = this::runLiveSearch;
+
+    /** "🔍 Search" in the channel list: the box above the channels, and the keyboard if {@code keyboard}. */
+    private void openLiveSearch(boolean keyboard) {
+        if (searchQ == null) {
+            searchQ = "";
+            liveSearch.setText("");
+            panelList = new ArrayList<>();
+            searchWhy = new java.util.HashMap<>();
+            ca.notifyDataSetChanged();
+            groupTitle.setText("Channels, and shows in the next 24 hours");
+            details.setVisibility(View.INVISIBLE);
+            ga.notifyItemRangeChanged(0, groupList.size(), "sel");
+        }
+        liveSearch.setVisibility(View.VISIBLE);
+        liveSearch.requestFocus();
+        bumpPanel();
+        if (keyboard) TvKeyboard.show(this, liveSearch, this::liveSearchDone, true);
+    }
+
+    private void liveSearchDone() {
+        h.removeCallbacks(liveSearchR);
+        focusResults = true;
+        runLiveSearch();
+    }
+
+    private void runLiveSearch() {
+        if (searchQ == null) return;
+        String q = liveSearch.getText().toString().trim();
+        int my = ++searchGen;
+        List<Channel> all = chans(Repo.G_ALL);
+        searchBg.execute(() -> {
+            SavedSearch.ChannelResult r = SavedSearch.channels(repo, all, q);
+            h.post(() -> {
+                if (my != searchGen || searchQ == null || isFinishing()) return;
+                searchQ = q;
+                panelList = r.channels;
+                searchWhy = r.why;
+                ca.notifyDataSetChanged();
+                if (!q.isEmpty()) groupTitle.setText("Search “" + android.text.BidiFormatter.getInstance().unicodeWrap(q) + "”   ·   "
+                        + (panelList.isEmpty() ? "nothing found" : panelList.size() + " found"));
+                details.setVisibility(View.INVISIBLE);
+                if (!panelList.isEmpty()) channelsRv.scrollToPosition(0);
+                if (focusResults && !TvKeyboard.showing()) {
+                    if (!panelList.isEmpty()) focusPos(channelsRv, 0);
+                    else liveSearch.requestFocus();
+                }
+                focusResults = false;
+            });
+        });
+    }
+
+    private void endLiveSearch() {
+        if (searchQ == null) return;
+        searchQ = null;
+        searchGen++;
+        h.removeCallbacks(liveSearchR);
+        liveSearch.setVisibility(View.GONE);
+    }
+
+    private void showSavedMenu() {
+        menuList.removeAllViews();
+        for (String q : SavedSearch.queries(this)) addMenu("🔍   " + q, () -> showSavedHits(q));
+        addMenu("＋   Save a new search…", () -> {
+            showPanel();
+            openLiveSearch(true);
+        });
+        addMenu("‹   Back", this::showMenu);
+        openMenu(0);
+    }
+
+    /** What a saved search finds now, to open one; or to stop saving it. */
+    private void showSavedHits(String q) {
+        note("Looking for “" + q + "”…", false);
+        SavedSearch.all(this, q, hits -> {
+            if (isFinishing()) return;
+            note.setVisibility(View.GONE);
+            android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setNeutralButton("Stop saving", (x, w) -> {
+                        SavedSearch.remove(this, q);
+                        note("“" + q + "” is no longer saved", false);
+                    })
+                    .setNegativeButton("Close", null);
+            if (hits.isEmpty()) b.setTitle("🔍  " + q).setMessage("Nothing matches yet. Behemoth will tell you when something does.");
+            else b.setTitle("🔍  " + q + "   ·   " + hits.size() + " found").setItems(labels(hits), (x, i) -> openHit(hits.get(i)));
+            b.show();
+        });
+    }
+
+    private String[] labels(List<SavedSearch.Hit> hits) {
+        String[] a = new String[hits.size()];
+        for (int i = 0; i < a.length; i++) a[i] = hits.get(i).label(this);
+        return a;
+    }
+
+    private void openHit(SavedSearch.Hit hit) {
+        if (hit.item != null) {
+            startActivity(new Intent(this, DetailsActivity.class)
+                    .putExtra(DetailsActivity.EXTRA_SERIES, hit.item.series)
+                    .putExtra(DetailsActivity.EXTRA_ID, hit.item.id));
+            return;
+        }
+        Channel c = repo.byId(hit.ch.id);
+        if (c == null) c = hit.ch;
+        if (hit.p.start <= System.currentTimeMillis()) {
+            hidePanel();
+            hideMenu();
+            if (cur == null || !cur.id.equals(c.id)) play(c);
+        } else showProgrammeMenu(c, hit.p, hit.p.start, hit.p.stop);  // later: record it
+    }
+
+    /** Every half hour: new matches for the saved searches, and (every 6 hours) a new version. */
+    private final Runnable savedCheck = new Runnable() {
+        @Override
+        public void run() {
+            h.removeCallbacks(this);
+            h.postDelayed(this, 30 * 60_000L);
+            if (isFinishing() || intro != null) return;
+            SavedSearch.check(PlayerActivity.this, PlayerActivity.this::showNews);
+            if (RecordService.active() == null) Update.auto(PlayerActivity.this, false);
+        }
+    };
+
+    private void showNews(List<SavedSearch.Hit> hits) {
+        pendingNews.addAll(hits);
+        h.removeCallbacks(newsR);
+        h.postDelayed(newsR, 500);
+    }
+
+    /** The notice, when nothing else is on screen (otherwise when the screen is ours again). */
+    private final Runnable newsR = () -> {
+        if (pendingNews.isEmpty() || isFinishing() || !hasWindowFocus() || intro != null) return;
+        ArrayList<SavedSearch.Hit> l = new ArrayList<>(pendingNews);
+        pendingNews.clear();
+        StringBuilder m = new StringBuilder();
+        String q = null;
+        for (SavedSearch.Hit x : l) {
+            if (!x.query.equals(q)) {
+                q = x.query;
+                if (m.length() > 0) m.append('\n');
+                m.append("🔍  ").append(q).append('\n');
+            }
+            m.append("      ").append(x.label(this)).append('\n');
+        }
+        android.app.AlertDialog d = new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("🔔  New for your saved searches")
+                .setMessage(m.toString().trim())
+                .setPositiveButton(l.size() == 1 ? "Open" : "Choose one…", (x, w) -> {
+                    if (l.size() == 1) openHit(l.get(0));
+                    else new android.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                            .setTitle("New for your saved searches")
+                            .setItems(labels(l), (y, i) -> openHit(l.get(i)))
+                            .setNegativeButton("Close", null)
+                            .show();
+                })
+                .setNegativeButton("OK", null)
+                .create();
+        d.show();
+        d.getButton(android.app.AlertDialog.BUTTON_NEGATIVE).requestFocus();
+    };
 
     private void addMenu(String label, Runnable r) {
         TextView tv = (TextView) getLayoutInflater().inflate(R.layout.item_menu, menuList, false);

@@ -141,7 +141,7 @@ public class LibraryActivity extends Activity {
                 return true;
             }
             return false;
-        }, this::searchNow);
+        }, this::searchNow, true);
 
         status.setText("Loading " + (isSeries ? "series" : "movies") + "…");
         Vod.library(this, isSeries, (l, err) -> {
