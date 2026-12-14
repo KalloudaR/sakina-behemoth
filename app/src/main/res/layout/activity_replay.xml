@@ -44,6 +44,24 @@
         android:paddingEnd="40dp"
         android:paddingBottom="26dp">
 
+        <!-- Catch-up controls: OK brings them up, ◀ ▶ move, OK presses. -->
+        <LinearLayout
+            android:id="@+id/r_controls"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginBottom="18dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView android:id="@+id/r_b10" style="@style/VodButton.Skip" android:text="⏪  10 min" />
+            <TextView android:id="@+id/r_b1" style="@style/VodButton.Skip" android:text="◀  1 min" />
+            <TextView android:id="@+id/r_play" style="@style/VodButton.Skip" android:minWidth="84dp" android:text="❚❚" />
+            <TextView android:id="@+id/r_f1" style="@style/VodButton.Skip" android:text="1 min  ▶" />
+            <TextView android:id="@+id/r_f10" style="@style/VodButton.Skip" android:text="10 min  ⏩" />
+            <TextView android:id="@+id/r_live" style="@style/VodButton.Skip" android:layout_marginStart="28dp" android:text="●  LIVE" />
+        </LinearLayout>
+
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -78,10 +96,11 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/r_hint"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="◀ ▶  1 minute      ▲ ▼  or  ⏪ ⏩  10 minutes      OK  pause / play      BACK  exit"
+            android:text="◀ ▶  1 minute      ▲ ▼  or  ⏪ ⏩  10 minutes      OK  controls      BACK  exit"
             android:textColor="?attr/skSub"
             android:textSize="14sp" />
     </LinearLayout>

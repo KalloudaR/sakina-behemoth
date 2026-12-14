@@ -178,7 +178,57 @@
                 android:clipToPadding="false" />
         </LinearLayout>
 
+        <!-- ▶ on a channel: its programmes, earlier ones first, to replay or record. -->
+        <LinearLayout
+            android:id="@+id/panel_progs"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?attr/skOverlay"
+            android:orientation="vertical"
+            android:paddingTop="20dp"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/OverPicture"
+                android:id="@+id/progs_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif-medium"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp"
+                android:paddingBottom="10dp"
+                android:singleLine="true"
+                android:textColor="#FFFFFF"
+                android:textSize="15sp" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/progs"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="8dp"
+                android:clipToPadding="false" />
+
+            <TextView
+                style="@style/OverPicture"
+                android:id="@+id/progs_desc"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:maxLines="3"
+                android:paddingStart="20dp"
+                android:paddingEnd="20dp"
+                android:paddingBottom="18dp"
+                android:textColor="#E2E7EE"
+                android:textSize="13sp" />
+        </LinearLayout>
+
         <FrameLayout
+            android:id="@+id/panel_info"
             android:layout_width="0dp"
             android:layout_height="match_parent"
             android:layout_weight="1">

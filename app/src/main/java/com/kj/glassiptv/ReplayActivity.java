@@ -1,6 +1,7 @@
 package com.kj.glassiptv;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -26,16 +27,26 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
 
 /**
- * Catch-up player. Recording servers only start a replay at a whole minute and give no usable length,
+ * Catch-up player. It starts at the chosen programme and keeps going through the programmes after it,
+ * up to a couple of minutes behind live; LIVE (or skipping past that point) goes back to the live channel.
+ * Recording servers only start a replay at a whole minute and give no usable length,
  * so skipping re-requests the recording from the new minute instead of seeking inside the stream.
  */
 @OptIn(markerClass = UnstableApi.class)
 public class ReplayActivity extends Activity {
     static final String EXTRA_CHANNEL = "channel", EXTRA_START = "start", EXTRA_END = "end", EXTRA_TITLE = "title";
+    /** Result extra: the channel to go back to live. */
+    static final String RESULT_LIVE = "live";
     private static final String TAG = "GlassIPTV";
     private static final long MIN = 60_000L;
+    /** How far behind live a replay can get: the last minutes are still being recorded. */
+    private static final long LIVE_LAG = 2 * MIN;
+    /** Longest piece of recording asked for at once; when it ends the next piece is asked for. */
+    private static final long PIECE = 4 * 60 * MIN;
 
-    private Channel ch;
+    /** The channel picked (its guide and its live stream) and the one the recording comes from (may be another version). */
+    private Channel home, ch;
+    /** The programme on screen now; it moves on as the replay runs into the next programme. */
     private long progStart, progEnd;
     /** Clock time the current stream started at, and where to continue after a pause/return. */
     private long segStart, resumeAt = -1;
@@ -43,30 +54,40 @@ public class ReplayActivity extends Activity {
     private int style = -1;
     private boolean hls;
     private long pendingTarget = -1;
+    private boolean pendingLive;
     private boolean pausedByUser;
     private long pausedAt;
+    /** Controls row has the focus (◀ ▶ move between buttons); otherwise ◀ ▶ skip straight away. */
+    private boolean controls;
+    /** A key whose press opened the controls must not have its release press the button that got focus. */
+    private int swallowUp = -1;
+    /** Pieces that ended almost at once, one after another: the server has nothing more. */
+    private int shortEnds;
+    private long pieceAt;
 
     private ExoPlayer player;
     private PlayerView pv;
-    private View bar;
-    private TextView title, pos, range, msg;
+    private View bar, controlRow;
+    private TextView title, pos, range, msg, hint, playBtn;
+    private View[] buttons;
     private ProgressBar prog;
     private final Handler h = new Handler(Looper.getMainLooper());
 
     private final Runnable applySkip = () -> {
         long t = pendingTarget;
+        boolean live = pendingLive;
         pendingTarget = -1;
-        if (t >= 0) playAt(t);
+        pendingLive = false;
+        if (live) goLive();
+        else if (t >= 0) playAt(t);
     };
     private final Runnable hideBar = () -> {
-        if (!pausedByUser) {
-            bar.setVisibility(View.GONE);
-            title.setVisibility(View.GONE);
-        }
+        if (!pausedByUser) hideBarNow();
     };
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
+            followProgramme();
             updateBar();
             h.postDelayed(this, 1000);
         }
@@ -79,14 +100,27 @@ public class ReplayActivity extends Activity {
         setContentView(R.layout.activity_replay);
         pv = findViewById(R.id.r_player);
         bar = findViewById(R.id.r_bar);
+        controlRow = findViewById(R.id.r_controls);
         title = findViewById(R.id.r_title);
         pos = findViewById(R.id.r_pos);
         range = findViewById(R.id.r_range);
         prog = findViewById(R.id.r_prog);
         msg = findViewById(R.id.r_msg);
+        hint = findViewById(R.id.r_hint);
+        playBtn = findViewById(R.id.r_play);
         pv.setFocusable(false);
 
-        ch = Repo.get(this).byId(getIntent().getStringExtra(EXTRA_CHANNEL));
+        buttons = new View[]{findViewById(R.id.r_b10), findViewById(R.id.r_b1), playBtn,
+                findViewById(R.id.r_f1), findViewById(R.id.r_f10), findViewById(R.id.r_live)};
+        buttons[0].setOnClickListener(v -> skip(-10 * MIN));
+        buttons[1].setOnClickListener(v -> skip(-MIN));
+        playBtn.setOnClickListener(v -> togglePause());
+        buttons[3].setOnClickListener(v -> skip(MIN));
+        buttons[4].setOnClickListener(v -> skip(10 * MIN));
+        buttons[5].setOnClickListener(v -> goLive());
+        setButtonsFocusable(false);
+
+        home = ch = Repo.get(this).byId(getIntent().getStringExtra(EXTRA_CHANNEL));
         if (ch != null) pv.setResizeMode(PictureSize.resizeMode(PictureSize.get(this, ch.id)));
         progStart = getIntent().getLongExtra(EXTRA_START, 0);
         progEnd = getIntent().getLongExtra(EXTRA_END, 0);
@@ -145,7 +179,7 @@ public class ReplayActivity extends Activity {
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_READY) msg.setVisibility(View.GONE);
-                if (state == Player.STATE_ENDED) finish();
+                if (state == Player.STATE_ENDED) pieceEnded();
             }
 
             @Override
@@ -154,9 +188,30 @@ public class ReplayActivity extends Activity {
                 showMsg("The recording stopped.\nPress OK to try again from " + Fmt.hm(ReplayActivity.this, position())
                         + ", or BACK to exit.");
                 pausedByUser = true;
+                showBar();
             }
         });
         pv.setPlayer(player);
+    }
+
+    /** The piece of recording that was asked for has played out: ask for the next one, or go live. */
+    private void pieceEnded() {
+        long p = position();
+        if (p >= latest() - MIN) {
+            goLive();
+            return;
+        }
+        // A piece that ends within seconds, twice running, means the server has no more: don't loop on it.
+        if (SystemClock.uptimeMillis() - pieceAt < 20_000) shortEnds++;
+        else shortEnds = 0;
+        if (shortEnds >= 2) {
+            showMsg("The recording ends at " + Fmt.hm(this, p) + ".\nPress ● LIVE for the live channel, or BACK to exit.");
+            pausedByUser = true;
+            showControls();
+            h.post(() -> buttons[5].requestFocus());
+            return;
+        }
+        playAt(p);
     }
 
     private static boolean rest(long ms) {
@@ -241,13 +296,19 @@ public class ReplayActivity extends Activity {
         }, "replay-probe").start();
     }
 
-    /** Latest moment a replay can start: the programme end, but not the last minute (still being recorded). */
+    /** Latest moment a replay can start: a couple of minutes behind live (still being recorded). */
     private long latest() {
-        return Math.max(progStart, Math.min(progEnd - 30_000, System.currentTimeMillis() - 2 * MIN));
+        return System.currentTimeMillis() - LIVE_LAG;
+    }
+
+    /** Earliest moment the channel still keeps. */
+    private long oldest() {
+        int days = Math.max(1, ch.archiveDays);
+        return System.currentTimeMillis() - days * 24L * 3_600_000L + 5 * MIN;
     }
 
     private long clamp(long t) {
-        return Math.max(progStart, Math.min(t, latest()));
+        return Math.max(Math.min(oldest(), progStart), Math.min(t, latest()));
     }
 
     /** Clock time currently on screen. */
@@ -262,11 +323,15 @@ public class ReplayActivity extends Activity {
         long target = clamp(t);
         long seg = target - (target % MIN);
         segStart = seg;
+        pieceAt = SystemClock.uptimeMillis();
         pausedByUser = false;
-        String url = Vod.catchupUrls(this, ch, new Programme(seg, progEnd, "", ""))[style];
+        msg.setVisibility(View.GONE);
+        long end = Math.min(System.currentTimeMillis(), seg + PIECE);
+        String url = Vod.catchupUrls(this, ch, new Programme(seg, Math.max(seg + MIN, end), "", ""))[style];
         boolean hadStream = player.getMediaItemCount() > 0;
         player.stop();
         player.clearMediaItems();
+        followProgramme();
         showBar();
         h.postDelayed(() -> {
             if (player == null) return;
@@ -280,7 +345,10 @@ public class ReplayActivity extends Activity {
 
     private void skip(long delta) {
         if (style < 0 || player == null) return;
-        pendingTarget = clamp(position() + delta);
+        long base = pendingTarget >= 0 ? pendingTarget : position();
+        long raw = base + delta;
+        pendingLive = delta > 0 && raw >= latest();  // forward past the last recorded minute: back to live
+        pendingTarget = clamp(raw);
         showBar();
         h.removeCallbacks(applySkip);
         h.postDelayed(applySkip, 900);  // several quick presses become one jump
@@ -304,35 +372,141 @@ public class ReplayActivity extends Activity {
         showBar();
     }
 
+    /** Back to the live channel this replay belongs to. */
+    private void goLive() {
+        setResult(RESULT_OK, new Intent().putExtra(RESULT_LIVE, home.id));
+        finish();
+    }
+
+    /** When the replay runs into the next programme (or is skipped to another), show that one. */
+    private void followProgramme() {
+        long p = position();
+        if (p >= progStart && p < progEnd) return;
+        Programme[] a = Repo.get(this).epg.get(home);
+        int i = a == null ? -1 : Epg.indexAt(a, p);
+        if (i >= 0 && a[i].stop > p) {
+            progStart = a[i].start;
+            progEnd = a[i].stop;
+            title.setText("↺  " + home.name + "  ·  " + a[i].title + "  ·  " + Fmt.day(a[i].start));
+        } else {  // no guide for this time: half-hour slots
+            progStart = p - (p % (30 * MIN));
+            progEnd = progStart + 30 * MIN;
+            title.setText("↺  " + home.name + "  ·  " + Fmt.day(p));
+        }
+        range.setText(Fmt.range(this, progStart, progEnd));
+    }
+
     private void showMsg(String s) {
         msg.setText(s);
         msg.setVisibility(View.VISIBLE);
+    }
+
+    private void setButtonsFocusable(boolean on) {
+        for (View b : buttons) b.setFocusable(on);
     }
 
     private void showBar() {
         bar.setVisibility(View.VISIBLE);
         title.setVisibility(View.VISIBLE);
         updateBar();
+        bumpBar();
+    }
+
+    private void bumpBar() {
         h.removeCallbacks(hideBar);
-        h.postDelayed(hideBar, 5000);
+        h.postDelayed(hideBar, controls ? 8000 : 5000);
+    }
+
+    /** OK: bring up the buttons with the focus on pause / play. */
+    private void showControls() {
+        controls = true;
+        setButtonsFocusable(true);
+        hint.setText("◀ ▶  choose      OK  press      ▲ ▼  hide buttons      BACK  hide");
+        showBar();
+        playBtn.requestFocus();
+    }
+
+    private void leaveControls() {
+        controls = false;
+        View f = getCurrentFocus();
+        if (f != null) f.clearFocus();
+        setButtonsFocusable(false);
+        hint.setText("◀ ▶  1 minute      ▲ ▼  or  ⏪ ⏩  10 minutes      OK  controls      BACK  exit");
+    }
+
+    private void hideBarNow() {
+        leaveControls();
+        bar.setVisibility(View.GONE);
+        title.setVisibility(View.GONE);
     }
 
     private void updateBar() {
         if (bar.getVisibility() != View.VISIBLE) return;
         long p = position();
         String state = pausedByUser ? "❚❚  " : pendingTarget >= 0 ? "»  " : "↺  ";
-        pos.setText(state + Fmt.hm(this, p));
+        long behind = (System.currentTimeMillis() - p) / MIN;
+        String lag = pendingLive ? "   ·   back to live"
+                : behind >= 60 ? "   ·   " + behind / 60 + " h " + behind % 60 + " min behind live"
+                : "   ·   " + Math.max(1, behind) + " min behind live";
+        pos.setText(state + Fmt.hm(this, p) + lag);
         prog.setProgress((int) Math.max(0, Math.min(1000, (p - progStart) * 1000 / Math.max(1, progEnd - progStart))));
+        playBtn.setText(pausedByUser ? "▶" : "❚❚");
     }
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
         int k = e.getKeyCode();
-        if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_VOLUME_MUTE
-                || k == KeyEvent.KEYCODE_BACK) {
+        if (k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_VOLUME_MUTE) {
             return super.dispatchKeyEvent(e);
         }
-        if (e.getAction() != KeyEvent.ACTION_DOWN) return true;
+        boolean down = e.getAction() == KeyEvent.ACTION_DOWN;
+        boolean first = down && e.getRepeatCount() == 0;
+        if (first) swallowUp = -1;
+        else if (!down && k == swallowUp) {
+            swallowUp = -1;
+            return true;
+        }
+        // BACK with the buttons up just hides them; otherwise it leaves.
+        if (k == KeyEvent.KEYCODE_BACK) {
+            if (controls && vis(bar)) {
+                if (first) hideBarNow();
+                return true;
+            }
+            return super.dispatchKeyEvent(e);
+        }
+        if (down) bumpBar();
+        switch (k) {
+            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
+                if (down) skip(10 * MIN);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_REWIND:
+                if (down) skip(-10 * MIN);
+                return true;
+            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+            case KeyEvent.KEYCODE_MEDIA_PLAY:
+            case KeyEvent.KEYCODE_MEDIA_PAUSE:
+                if (first) togglePause();
+                return true;
+            case KeyEvent.KEYCODE_MENU:
+                if (first) {
+                    int m = PictureSize.cycle(this, ch.id);
+                    pv.setResizeMode(PictureSize.resizeMode(m));
+                    showMsg("Picture size: " + PictureSize.name(m));
+                    h.postDelayed(() -> msg.setVisibility(View.GONE), 2500);
+                }
+                return true;
+            default:
+                break;
+        }
+        if (controls && vis(bar)) {
+            if (k == KeyEvent.KEYCODE_DPAD_UP || k == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (first) leaveControls();
+                return true;
+            }
+            return super.dispatchKeyEvent(e);  // ◀ ▶ move between the buttons, OK presses one
+        }
+        if (controls) leaveControls();  // the bar timed out
+        if (!down) return true;
         switch (k) {
             case KeyEvent.KEYCODE_DPAD_RIGHT:
                 skip(MIN);
@@ -341,31 +515,29 @@ public class ReplayActivity extends Activity {
                 skip(-MIN);
                 return true;
             case KeyEvent.KEYCODE_DPAD_UP:
-            case KeyEvent.KEYCODE_MEDIA_FAST_FORWARD:
                 skip(10 * MIN);
                 return true;
             case KeyEvent.KEYCODE_DPAD_DOWN:
-            case KeyEvent.KEYCODE_MEDIA_REWIND:
                 skip(-10 * MIN);
-                return true;
-            case KeyEvent.KEYCODE_MENU:
-                if (e.getRepeatCount() == 0) {
-                    int m = PictureSize.cycle(this, ch.id);
-                    pv.setResizeMode(PictureSize.resizeMode(m));
-                    showMsg("Picture size: " + PictureSize.name(m));
-                    h.postDelayed(() -> msg.setVisibility(View.GONE), 2500);
-                }
                 return true;
             case KeyEvent.KEYCODE_DPAD_CENTER:
             case KeyEvent.KEYCODE_ENTER:
-            case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
-            case KeyEvent.KEYCODE_MEDIA_PLAY:
-            case KeyEvent.KEYCODE_MEDIA_PAUSE:
-                if (e.getRepeatCount() == 0) togglePause();
+            case KeyEvent.KEYCODE_NUMPAD_ENTER:
+                if (first) {
+                    swallowUp = k;
+                    // After an error the recording waits: OK tries again from where it stopped.
+                    if (pausedByUser && msg.getVisibility() == View.VISIBLE && player != null
+                            && player.getPlaybackState() == Player.STATE_IDLE) playAt(position());
+                    else showControls();
+                }
                 return true;
             default:
                 showBar();
                 return true;
         }
+    }
+
+    private static boolean vis(View v) {
+        return v.getVisibility() == View.VISIBLE;
     }
 }

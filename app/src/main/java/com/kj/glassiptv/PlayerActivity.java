@@ -64,7 +64,14 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private TextView dTitle, dTime, dDesc, dNext, gChannel, gTitle, gTime, gDesc;
     private ImageView bLogo;
     private ProgressBar bProg;
-    private RecyclerView groupsRv, channelsRv;
+    private RecyclerView groupsRv, channelsRv, progsRv;
+    /** ▶ on a channel in the list: its programmes, to replay an earlier one or record a later one. */
+    private View panelGroups, panelInfo, progsBox;
+    private TextView progsTitle, progsDesc;
+    private Channel progsCh;
+    private List<Programme> progsList = new ArrayList<>();
+    private final ProgAdapter pa = new ProgAdapter();
+    private static final int REQ_REPLAY = 41;
     private LinearLayout menuList;
     private EpgGridView grid;
     private RecentStrip recent;
@@ -143,6 +150,12 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         panel = findViewById(R.id.panel);
         groupsRv = findViewById(R.id.groups);
         channelsRv = findViewById(R.id.channels);
+        progsRv = findViewById(R.id.progs);
+        panelGroups = findViewById(R.id.panel_groups);
+        panelInfo = findViewById(R.id.panel_info);
+        progsBox = findViewById(R.id.panel_progs);
+        progsTitle = findViewById(R.id.progs_title);
+        progsDesc = findViewById(R.id.progs_desc);
         groupTitle = findViewById(R.id.group_title);
         details = findViewById(R.id.details);
         dTitle = findViewById(R.id.d_title);
@@ -206,6 +219,9 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         channelsRv.setLayoutManager(new LinearLayoutManager(this));
         channelsRv.setAdapter(ca);
         channelsRv.setItemAnimator(null);
+        progsRv.setLayoutManager(new LinearLayoutManager(this));
+        progsRv.setAdapter(pa);
+        progsRv.setItemAnimator(null);
 
         grid.setup(repo, new EpgGridView.Callback() {
             @Override
@@ -1029,7 +1045,10 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         }
         if (vis(panel)) {
             if (k == KeyEvent.KEYCODE_BACK) {
-                if (first) hidePanel();
+                if (first) {
+                    if (vis(progsBox)) closeProgs(true);
+                    else hidePanel();
+                }
                 return true;
             }
             if (k == KeyEvent.KEYCODE_MENU) {
@@ -1065,7 +1084,9 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             case KeyEvent.KEYCODE_DPAD_LEFT:
                 if (first) showPanel();
                 return true;
-            case KeyEvent.KEYCODE_DPAD_RIGHT:
+            case KeyEvent.KEYCODE_DPAD_RIGHT:  // ▶ jumps back to the channel watched before
+                if (first) lastChannel();
+                return true;
             case KeyEvent.KEYCODE_GUIDE:
                 if (first) showGuide();
                 return true;
@@ -1298,6 +1319,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     private void hidePanel() {
         h.removeCallbacks(hidePanelR);
         h.removeCallbacks(applyGroup);
+        closeProgs(false);
         panel.setVisibility(View.GONE);
     }
 
@@ -1307,6 +1329,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     }
 
     private void setGroup(String g, boolean focusChannels) {
+        closeProgs(false);
         endLiveSearch();
         curGroup = g;
         sp.edit().putString(Prefs.GROUP, g).apply();
@@ -1525,8 +1548,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
                     return true;
                 }
                 if (k == KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    hidePanel();
-                    showGuide(vh.c);
+                    if (e.getRepeatCount() == 0) openProgs(vh.c);
                     return true;
                 }
                 if (k == KeyEvent.KEYCODE_DPAD_UP && p == 0) {
@@ -1633,26 +1655,167 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
     }
 
     /** Catch-up: play a past programme from the provider's recording. */
-    private void replay(Channel c, Programme p) {
+    private boolean replay(Channel c, Programme p) {
         long now = System.currentTimeMillis();
         if (p == null) {
             note("No programme information for that time", false);
-            return;
+            return false;
         }
         if (c.archiveDays <= 0 || c.streamId.isEmpty() || !Vod.supported(this, c.prov)) {
             note(c.name + " has no recordings to replay", false);
-            return;
+            return false;
         }
         if (p.start < now - c.archiveDays * 24L * 3_600_000L) {
             note("Too old – " + c.name + " keeps recordings for " + c.archiveDays + (c.archiveDays == 1 ? " day" : " days"), false);
-            return;
+            return false;
         }
         String title = "↺  " + c.name + "  ·  " + p.title + "  ·  " + Fmt.day(p.start);
-        startActivity(new Intent(this, ReplayActivity.class)
+        // The replay runs on into the programmes after it; its ● LIVE button comes back here with the channel.
+        startActivityForResult(new Intent(this, ReplayActivity.class)
                 .putExtra(ReplayActivity.EXTRA_CHANNEL, c.id)
                 .putExtra(ReplayActivity.EXTRA_START, p.start)
                 .putExtra(ReplayActivity.EXTRA_END, p.stop)
-                .putExtra(ReplayActivity.EXTRA_TITLE, title));
+                .putExtra(ReplayActivity.EXTRA_TITLE, title), REQ_REPLAY);
+        return true;
+    }
+
+    /** ● LIVE in a replay: back to that channel live. */
+    private void replayEnded(Intent data) {
+        Channel c = repo.byId(data.getStringExtra(ReplayActivity.RESULT_LIVE));
+        if (c == null) return;
+        hideGuide();
+        hidePanel();
+        if (cur == null || !cur.id.equals(c.id)) play(c);  // onResume starts it
+    }
+
+    // ------------------------------------------------------------------ a channel's programmes
+
+    /** ▶ on a channel: its programmes beside the list (earlier ones it still keeps, then the next ones). */
+    private void openProgs(Channel c) {
+        if (c == null) return;
+        Programme[] a = repo.epg.get(c);
+        long now = System.currentTimeMillis();
+        ArrayList<Programme> l = new ArrayList<>();
+        int focus = -1;
+        if (a != null) {
+            long from = c.archiveDays > 0 ? now - c.archiveDays * 24L * 3_600_000L : now;
+            int later = 0;
+            for (Programme p : a) {
+                if (p.stop <= from) continue;
+                if (p.start > now && ++later > 12) break;
+                if (focus < 0 && p.stop > now) focus = l.size();  // the one on now
+                l.add(p);
+            }
+        }
+        if (l.isEmpty()) {
+            note("No programme information for " + c.name, false);
+            return;
+        }
+        progsCh = c;
+        progsList = l;
+        progsTitle.setText(c.number + "   " + c.name + (c.archiveDays > 0
+                ? "   ·   ↺ " + c.archiveDays + (c.archiveDays == 1 ? " day" : " days") + " back" : ""));
+        progsDesc.setText("");
+        panelGroups.setVisibility(View.GONE);
+        panelInfo.setVisibility(View.GONE);
+        progsBox.setVisibility(View.VISIBLE);
+        pa.notifyDataSetChanged();
+        focusPos(progsRv, focus < 0 ? l.size() - 1 : focus);
+    }
+
+    private void closeProgs(boolean refocus) {
+        if (progsBox == null || !vis(progsBox)) return;
+        Channel c = progsCh;
+        progsCh = null;
+        progsBox.setVisibility(View.GONE);
+        panelGroups.setVisibility(View.VISIBLE);
+        panelInfo.setVisibility(View.VISIBLE);
+        if (refocus && c != null && !panelList.isEmpty()) focusPos(channelsRv, Math.max(0, indexOf(panelList, c)));
+    }
+
+    private boolean canReplay(Channel c, Programme p, long now) {
+        return c.archiveDays > 0 && p.start <= now && p.start >= now - c.archiveDays * 24L * 3_600_000L;
+    }
+
+    private final class ProgAdapter extends RecyclerView.Adapter<ProgAdapter.VH> {
+        final class VH extends RecyclerView.ViewHolder {
+            final TextView t;
+
+            VH(View v) {
+                super(v);
+                t = (TextView) v;
+            }
+        }
+
+        @NonNull
+        @Override
+        public VH onCreateViewHolder(@NonNull ViewGroup parent, int type) {
+            View v = getLayoutInflater().inflate(R.layout.item_menu, parent, false);
+            VH vh = new VH(v);
+            v.setOnFocusChangeListener((x, has) -> {
+                int i = vh.getBindingAdapterPosition();
+                if (!has || progsCh == null || i < 0 || i >= progsList.size()) return;
+                bumpPanel();
+                Programme p = progsList.get(i);
+                long now = System.currentTimeMillis();
+                String what = p.start <= now && p.stop > now ? "on now – OK to watch live"
+                        : p.stop <= now ? (canReplay(progsCh, p, now) ? "OK to watch from here" : "no recording kept")
+                        : Recorder.at(PlayerActivity.this, progsCh.id, p.start, p.stop) != null ? "will be recorded – OK to cancel"
+                        : "OK to record";
+                progsDesc.setText(Fmt.day(p.start) + "   " + Fmt.range(PlayerActivity.this, p.start, p.stop) + "   ·   " + what
+                        + (p.desc.isEmpty() ? "" : "\n" + p.desc));
+            });
+            v.setOnClickListener(x -> {
+                int i = vh.getBindingAdapterPosition();
+                if (progsCh == null || i < 0 || i >= progsList.size()) return;
+                Channel c = progsCh;
+                Programme p = progsList.get(i);
+                long now = System.currentTimeMillis();
+                if (p.start <= now && p.stop > now) {  // on now: the live channel
+                    if (cur != null && cur.id.equals(c.id)) hidePanel();
+                    else {
+                        hidePanel();
+                        play(c);
+                    }
+                } else if (p.stop <= now) {
+                    if (replay(c, p)) hidePanel();
+                } else {
+                    toggleRecording(c, p, p.start, p.stop);
+                    notifyItemChanged(i);
+                    x.post(() -> { if (x.hasFocus()) x.getOnFocusChangeListener().onFocusChange(x, true); });
+                }
+            });
+            v.setOnKeyListener((x, k, e) -> {
+                if (e.getAction() != KeyEvent.ACTION_DOWN) return false;
+                int p = vh.getBindingAdapterPosition();
+                if (k == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    if (e.getRepeatCount() == 0) closeProgs(true);
+                    return true;
+                }
+                if (k == KeyEvent.KEYCODE_DPAD_RIGHT) return true;
+                if (k == KeyEvent.KEYCODE_DPAD_UP && p == 0) return true;
+                return k == KeyEvent.KEYCODE_DPAD_DOWN && p == getItemCount() - 1;
+            });
+            return vh;
+        }
+
+        @Override
+        public void onBindViewHolder(@NonNull VH vh, int pos) {
+            Programme p = progsList.get(pos);
+            long now = System.currentTimeMillis();
+            boolean on = p.start <= now && p.stop > now, past = p.stop <= now;
+            boolean replayable = progsCh != null && canReplay(progsCh, p, now);
+            String mark = on ? "●  " : past ? (replayable ? "↺  " : "     ")
+                    : progsCh != null && Recorder.at(PlayerActivity.this, progsCh.id, p.start, p.stop) != null ? "⏺  " : "     ";
+            String day = Fmt.day(p.start);
+            vh.t.setText(mark + ("Today".equals(day) ? "" : day + "   ") + Fmt.hm(PlayerActivity.this, p.start) + "    " + p.title);
+            vh.t.setAlpha(past && !replayable ? 0.5f : 1f);
+        }
+
+        @Override
+        public int getItemCount() {
+            return progsList.size();
+        }
     }
 
     private void showGuideInfo(Channel c, Programme p, long s, long e) {
@@ -1942,6 +2105,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             Channel c = repo.byId(data.getStringExtra(MultiViewActivity.RESULT_CHANNEL));
             if (c != null && (cur == null || !c.id.equals(cur.id))) play(c);
         }
+        if (req == REQ_REPLAY && res == RESULT_OK && data != null) replayEnded(data);
     }
 
     private void showMultiMenu() {
