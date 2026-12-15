@@ -49,6 +49,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.TimeZone;
 
 @OptIn(markerClass = UnstableApi.class)
 public class PlayerActivity extends Activity implements Repo.Listener, RecordService.Listener {
@@ -1669,7 +1670,7 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             note("Too old – " + c.name + " keeps recordings for " + c.archiveDays + (c.archiveDays == 1 ? " day" : " days"), false);
             return false;
         }
-        String title = "↺  " + c.name + "  ·  " + p.title + "  ·  " + Fmt.day(p.start);
+        String title = "↺  " + c.name + "  ·  " + (p.title.isEmpty() ? Fmt.range(this, p.start, p.stop) : p.title) + "  ·  " + Fmt.day(p.start);
         // The replay runs on into the programmes after it; its ● LIVE button comes back here with the channel.
         startActivityForResult(new Intent(this, ReplayActivity.class)
                 .putExtra(ReplayActivity.EXTRA_CHANNEL, c.id)
@@ -1696,17 +1697,23 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         Programme[] a = repo.epg.get(c);
         long now = System.currentTimeMillis();
         ArrayList<Programme> l = new ArrayList<>();
-        int focus = -1;
+        long from = c.archiveDays > 0 ? now - c.archiveDays * 24L * 3_600_000L : now;
+        // A channel that keeps recordings but has no guide for some hours still gets them, as blank hourly rows.
+        boolean fill = c.archiveDays > 0;
+        long cursor = from;
+        int later = 0;
         if (a != null) {
-            long from = c.archiveDays > 0 ? now - c.archiveDays * 24L * 3_600_000L : now;
-            int later = 0;
             for (Programme p : a) {
                 if (p.stop <= from) continue;
+                if (fill && p.start > cursor) cursor = blankHours(l, cursor, Math.min(p.start, now), p.start);
                 if (p.start > now && ++later > 12) break;
-                if (focus < 0 && p.stop > now) focus = l.size();  // the one on now
                 l.add(p);
+                cursor = Math.max(cursor, p.stop);
             }
         }
+        if (fill && later <= 12) blankHours(l, cursor, now, Long.MAX_VALUE);
+        int focus = -1;
+        for (int i = 0; i < l.size() && focus < 0; i++) if (l.get(i).stop > now) focus = i;  // the one on now
         if (l.isEmpty()) {
             note("No programme information for " + c.name, false);
             return;
@@ -1721,6 +1728,18 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
         progsBox.setVisibility(View.VISIBLE);
         pa.notifyDataSetChanged();
         focusPos(progsRv, focus < 0 ? l.size() - 1 : focus);
+    }
+
+    /** Adds untitled rows on the clock hours from t until `until` (each ending by `cap`); returns where they stop. */
+    private static long blankHours(ArrayList<Programme> l, long t, long until, long cap) {
+        final long HOUR = 3_600_000L;
+        while (t < until) {
+            long next = t - ((t + TimeZone.getDefault().getOffset(t)) % HOUR) + HOUR;  // the next local o'clock
+            long end = Math.min(next, cap);
+            if (end - t >= 5 * 60_000L) l.add(new Programme(t, end, "", ""));  // skip the guide's little gaps
+            t = end;
+        }
+        return t;
     }
 
     private void closeProgs(boolean refocus) {
@@ -1808,7 +1827,8 @@ public class PlayerActivity extends Activity implements Repo.Listener, RecordSer
             String mark = on ? "●  " : past ? (replayable ? "↺  " : "     ")
                     : progsCh != null && Recorder.at(PlayerActivity.this, progsCh.id, p.start, p.stop) != null ? "⏺  " : "     ";
             String day = Fmt.day(p.start);
-            vh.t.setText(mark + ("Today".equals(day) ? "" : day + "   ") + Fmt.hm(PlayerActivity.this, p.start) + "    " + p.title);
+            vh.t.setText(mark + ("Today".equals(day) ? "" : day + "   ") + (p.title.isEmpty()  // a blank hour: no guide for it
+                    ? Fmt.range(PlayerActivity.this, p.start, p.stop) : Fmt.hm(PlayerActivity.this, p.start) + "    " + p.title));
             vh.t.setAlpha(past && !replayable ? 0.5f : 1f);
         }
 
